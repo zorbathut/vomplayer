@@ -29,8 +29,6 @@ public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
     private readonly ViewModelMain viewModel;
     private readonly UserConfig userConfig;
     private readonly string configPath;
-    // GTK's `gtk-application-prefer-dark-theme` value as the desktop reported it at launch, captured before we ever override it. The "Auto" theme mode resolves to this snapshot. See ApplyThemePreference.
-    private readonly bool systemPreferDarkDefault;
     private HotkeyMap hotkeys;
     private Gio.SimpleAction? diagnosticAction;
     private readonly SeekScaleController seekScaleController;
@@ -147,8 +145,7 @@ public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
 
         InstallVomplCss();
 
-        // Capture the desktop's prefer-dark value before applying the user's choice — this is the only window, so nothing has overridden it yet — then apply. Done before widgets are shown so the first paint is already the right polarity (no light->dark flash).
-        systemPreferDarkDefault = Gtk.Settings.GetDefault()?.GtkApplicationPreferDarkTheme ?? false;
+        // Done before widgets are shown so the first paint is already the right polarity (no light->dark flash).
         ApplyThemePreference(ThemeModeParser.Parse(userConfig.Application.Theme, m => Console.Error.WriteLine($"[vompl] {m}")));
 
         this.filePicker = new FilePickerGtk(this);
@@ -836,7 +833,11 @@ public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
         RefreshMenuAccels();
     }
 
-    // Push the chosen appearance onto GTK's `gtk-application-prefer-dark-theme`. Light/Dark force it; Auto restores the launch-time system value. This is the legacy GTK3-era knob, so it only restyles themes that honor it — GTK4's built-in Adwaita does, and there it restyles the running app immediately including our chrome CSS (the @theme_bg_color / @borders named colors re-resolve to the active variant). A theme that conveys dark via a separate theme NAME instead (e.g. KDE's Breeze / Breeze-Dark) may ignore this boolean, in which case Light/Dark no-op — the documented limitation of the GTK-native approach.
+    // Push the chosen appearance onto GTK's two appearance settings: the legacy `gtk-application-prefer-dark-theme` (picks a theme's `gtk-dark.css` variant) and, on GTK 4.20+, `gtk-interface-color-scheme` (bound by GTK to the theme provider's `prefers-color-scheme`, which the built-in Adwaita's media queries — and any file theme using them — follow; it is what the desktop portal reports). Light/Dark force both; Auto restores the desktop's values and lets a reported color scheme override a disagreeing legacy boolean (see ThemeModeParser.ResolveAutoPreferDark). The built-in Adwaita restyles live, including our chrome CSS (the @theme_bg_color / @borders named colors re-resolve). A theme that is dark by NAME (e.g. Breeze-Dark) ignores both settings.
+    //
+    // Order matters: every prefer-dark write or reset reloads the theme, and the reload sets the provider's color scheme from the prefer-dark variant (4.22 resets it on a non-dark variant; 4.20 leaves it as it was). So whichever comes last — a prefer-dark write or a color-scheme notify — decides the polarity, and each branch below ends on the write that carries the intended one.
+    //
+    // Auto tracks mid-session desktop flips only through that binding: prefer-dark stays forced at the polarity from the last apply, so a later theme reload (e.g. a gtk-theme-name change) snaps back to it until the next apply.
     private void ApplyThemePreference(ThemeMode mode)
     {
         var settings = Gtk.Settings.GetDefault();
@@ -845,7 +846,32 @@ public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
             Console.Error.WriteLine("[vompl] theme: Gtk.Settings.GetDefault() returned null; cannot apply theme preference");
             return;
         }
-        settings.GtkApplicationPreferDarkTheme = ThemeModeParser.ResolvePreferDark(mode, systemPreferDarkDefault);
+        // gtk-interface-color-scheme (and its enum type) only exist from GTK 4.20; native builds can run against older system GTK.
+        var colorSchemeSupported = Gtk.Functions.GetMinorVersion() >= 20;
+        if (mode != ThemeMode.Auto)
+        {
+            settings.GtkApplicationPreferDarkTheme = mode == ThemeMode.Dark;
+            if (colorSchemeSupported)
+            {
+                settings.GtkInterfaceColorScheme = mode == ThemeMode.Dark ? Gtk.InterfaceColorScheme.Dark : Gtk.InterfaceColorScheme.Light;
+            }
+            return;
+        }
+        if (colorSchemeSupported)
+        {
+            settings.ResetProperty("gtk-interface-color-scheme");
+        }
+        var reported = colorSchemeSupported ? settings.GtkInterfaceColorScheme : Gtk.InterfaceColorScheme.Unsupported;
+        var preferDark = ThemeModeParser.ResolveAutoPreferDark(reported);
+        if (preferDark == null)
+        {
+            // No reported scheme: the legacy boolean decides, via the reload this reset triggers.
+            settings.ResetProperty("gtk-application-prefer-dark-theme");
+            return;
+        }
+        settings.GtkApplicationPreferDarkTheme = preferDark.Value;
+        // Re-push the desktop's scheme through the settings->provider binding as the last word, overriding whatever the reload above left on the provider.
+        settings.ResetProperty("gtk-interface-color-scheme");
     }
 
     internal HotkeyMap GetHotkeysSnapshot()

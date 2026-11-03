@@ -44,14 +44,13 @@ public class ThemeModeTests
         Assert.That(warnings, Is.Empty);
     }
 
-    [TestCase(ThemeMode.Light, true, false)]
-    [TestCase(ThemeMode.Light, false, false)]
-    [TestCase(ThemeMode.Dark, true, true)]
-    [TestCase(ThemeMode.Dark, false, true)]
-    [TestCase(ThemeMode.Auto, true, true)]
-    [TestCase(ThemeMode.Auto, false, false)]
-    public void ResolvePreferDarkForcesLightDarkAndPassesThroughAuto(ThemeMode mode, bool systemDefault, bool expected)
+    [TestCase(Gtk.InterfaceColorScheme.Light, false)]
+    [TestCase(Gtk.InterfaceColorScheme.Dark, true)]
+    [TestCase(Gtk.InterfaceColorScheme.Default, null)]
+    [TestCase(Gtk.InterfaceColorScheme.Unsupported, null)]
+    [TestCase((Gtk.InterfaceColorScheme)99, null)]
+    public void ResolveAutoPreferDarkFollowsReportedSchemeAndDefersOtherwise(Gtk.InterfaceColorScheme reported, bool? expected)
     {
-        Assert.That(ThemeModeParser.ResolvePreferDark(mode, systemDefault), Is.EqualTo(expected));
+        Assert.That(ThemeModeParser.ResolveAutoPreferDark(reported), Is.EqualTo(expected));
     }
 }

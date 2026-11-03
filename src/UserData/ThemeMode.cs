@@ -2,7 +2,7 @@ using System;
 
 namespace Vomplayer.UserData;
 
-// Which light/dark appearance the user wants. Auto follows the desktop (the value GTK reports at launch); Light/Dark force the GTK4 `gtk-application-prefer-dark-theme` setting one way or the other. See ThemeModeParser for the string<->enum mapping and the prefer-dark resolution; the GTK application lives in MainWindow.
+// Which light/dark appearance the user wants. Auto follows the desktop; Light/Dark force GTK's two appearance settings (`gtk-application-prefer-dark-theme` and, on GTK 4.20+, `gtk-interface-color-scheme`) one way or the other. See ThemeModeParser for the string<->enum mapping and the prefer-dark resolution; the GTK application lives in MainWindow.
 public enum ThemeMode
 {
     Auto,
@@ -10,7 +10,7 @@ public enum ThemeMode
     Dark,
 }
 
-// Pure, GTK-free helpers for ThemeMode. Kept free of any GTK dependency so it's usable from UserConfig (which loads before gtk_init) and unit-testable in isolation. Mirrors the raw-string-in-config / parse-later pattern used by Hotkeys.
+// Pure helpers for ThemeMode. They make no GTK calls (Gtk.InterfaceColorScheme is a plain managed enum), so they're usable from UserConfig (which loads before gtk_init) and unit-testable in isolation. Mirrors the raw-string-in-config / parse-later pattern used by Hotkeys.
 public static class ThemeModeParser
 {
     // Parse the config string form. Case-insensitive; trims surrounding whitespace. Anything unrecognized (including empty) falls back to Auto and reports via warn — never a silent fallback, per the project's no-silent-error policy.
@@ -51,19 +51,17 @@ public static class ThemeModeParser
         }
     }
 
-    // Map a mode onto GTK4's `gtk-application-prefer-dark-theme` boolean. Light/Dark force the value; Auto returns the system's value (the caller captures GTK's launch-time setting and passes it as systemDefault).
-    public static bool ResolvePreferDark(ThemeMode mode, bool systemDefault)
+    // In Auto, the value to force onto `gtk-application-prefer-dark-theme` given the desktop's reported `gtk-interface-color-scheme`, or null to leave the desktop's own legacy boolean in force. A reported Light/Dark is the modern, portal-backed signal and wins over the legacy boolean, which is often a stale settings.ini leftover. Default is treated as no preference, like Unsupported and any value added after 4.20: on GNOME that leaves a stale prefer-dark=true winning over the Default style, but treating Default as light would turn light every desktop that signals dark only through settings.ini while its portal says Default (sway, i3).
+    public static bool? ResolveAutoPreferDark(Gtk.InterfaceColorScheme reported)
     {
-        switch (mode)
+        switch (reported)
         {
-            case ThemeMode.Light:
+            case Gtk.InterfaceColorScheme.Light:
                 return false;
-            case ThemeMode.Dark:
+            case Gtk.InterfaceColorScheme.Dark:
                 return true;
-            case ThemeMode.Auto:
-                return systemDefault;
             default:
-                throw new ArgumentOutOfRangeException(nameof(mode), mode, "unknown ThemeMode");
+                return null;
         }
     }
 }
