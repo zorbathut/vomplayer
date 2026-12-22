@@ -15,7 +15,7 @@ namespace Vomplayer;
 //
 // Two render paths, selected at runtime:
 //   - Wayland path: video goes to a wl_subsurface (VideoArea + VideoSurface). Main surface stays sRGB; only the subsurface is HDR-tagged. UI doesn't get re-interpreted as PQ.
-//   - GLArea path: video renders into Gtk.GLArea's FBO on the main surface (VideoView). HDR requests attach PQ to the main surface as before (known issue: UI looks blown out in HDR — accept on X11/Windows/macOS fallback).
+//   - GLArea path: video renders into Gtk.GLArea's FBO on the main surface (VideoView). No HDR: the surface stays SDR and mpv tone-maps HDR sources itself.
 public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
 {
     private readonly Playback.Playback playback;
