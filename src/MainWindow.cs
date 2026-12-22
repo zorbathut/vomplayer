@@ -896,9 +896,16 @@ public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
         return userConfig.YtDlp.CookiesFromBrowser;
     }
 
+    // The saved preference, which the running video can differ from while the dialog previews another. Warn discarded because startup already reported a bad value.
     internal ToneMapping GetToneMappingPreference()
     {
-        return viewModel.ToneMapping;
+        return ToneMappingParser.Parse(userConfig.Video.HdrToneMapping, _ => { });
+    }
+
+    // Applies a tone mapping to the running video without touching the config, so the preferences dialog can show a choice before it's saved.
+    internal void PreviewToneMapping(ToneMapping toneMapping)
+    {
+        viewModel.ToneMapping = toneMapping;
     }
 
     // Current theme preference for the dialog to seed its dropdown. The warn is discarded (not a silent swallow): this same string was already parsed-and-warned at startup, and re-warning every time Preferences opens would just be noise.

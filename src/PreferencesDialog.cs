@@ -4,7 +4,7 @@ using Vomplayer.UserData;
 
 namespace Vomplayer;
 
-// Modal preferences dialog. Two tabs in a Gtk.Notebook: "General" (theme, open-in-new-window, chapter-seek preroll, yt-dlp cookie source) and "Hotkeys" (the per-action shortcut grid). Snapshots the live state on open; mutations are local until the user clicks Save, at which point MainWindow.ApplyPreferences swaps the runtime map, applies the theme live, persists both sections to TOML, and refreshes menu accelerators. Cancel discards the snapshot.
+// Modal preferences dialog. Two tabs in a Gtk.Notebook: "General" (theme, open-in-new-window, chapter-seek preroll, HDR tone mapping, yt-dlp cookie source) and "Hotkeys" (the per-action shortcut grid). Snapshots the live state on open; mutations are local until the user clicks Save, at which point MainWindow.ApplyPreferences swaps the runtime map, applies the theme live, persists both sections to TOML, and refreshes menu accelerators. Cancel discards the snapshot. HDR tone mapping is the exception: it previews on the running video as soon as it's picked, and closing without Save undoes it.
 //
 // Hotkeys tab layout: a true spreadsheet via Gtk.Grid wrapped in Gtk.ScrolledWindow. Row 0 is the header (Action, Shortcut 1, Shortcut 2, …). Each subsequent row is one action: action label in column 0, then one cell per binding slot, then trailing empty cells the user can click to add new bindings. Column count is recomputed on each rebuild as `max(MinSlots, max_bindings_across_actions + 1)` so there's always at least one trailing empty cell on every row, but the grid never grows unboundedly: a user with 8 bindings on one action makes the dialog wide, by design — the alternative (truncating with a "more…" indicator) hides what's bound.
 //
@@ -101,7 +101,7 @@ internal sealed class PreferencesDialog : Gtk.Window
         prerollRow.Append(chapterPrerollSpin);
         generalPage.Append(prerollRow);
 
-        // HDR tone-mapping row — applies live on Save (pushed to every video context). Rows are ToneMappingParser.All in order, so the dropdown index maps straight back to the enum.
+        // HDR tone-mapping row — previews on the running video as soon as a row is picked, since curves can only be judged by eye; persisted on Save, undone on any other close. Rows are ToneMappingParser.All in order, so the dropdown index maps straight back to the enum.
         var toneMappingRow = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
         var toneMappingLabel = Gtk.Label.New("HDR on SDR displays:");
         toneMappingLabel.SetXalign(0);
@@ -113,6 +113,13 @@ internal sealed class PreferencesDialog : Gtk.Window
         }
         toneMappingDropDown = Gtk.DropDown.NewFromStrings(toneMappingLabels.ToArray());
         toneMappingDropDown.SetSelected((uint)Array.IndexOf(ToneMappingParser.All, owner.GetToneMappingPreference()));
+        toneMappingDropDown.OnNotify += OnToneMappingDropDownNotify;
+        OnCloseRequest += (_, _) =>
+        {
+            // Every close route lands here, Save included; by then Save has updated the preference, so this only undoes unsaved previews.
+            owner.PreviewToneMapping(owner.GetToneMappingPreference());
+            return false;
+        };
         toneMappingDropDown.SetTooltipText("Who converts HDR video for an SDR monitor: the compositor, or mpv with the chosen tone-mapping curve. HDR monitors always get HDR passthrough.");
         toneMappingRow.Append(toneMappingDropDown);
         generalPage.Append(toneMappingRow);
@@ -271,8 +278,8 @@ internal sealed class PreferencesDialog : Gtk.Window
                 cookiesCustomEntry.GrabFocus();
                 return;
             }
-            // Neither dropdown is ever deselected, so Selected is always a valid row index, never GTK_INVALID_LIST_POSITION.
-            owner.ApplyPreferences(editing.Clone(), openInNewWindowCheck.Active, ThemeOrder[themeDropDown.Selected], chapterPrerollSpin.GetValue(), cookies, ToneMappingParser.All[toneMappingDropDown.Selected]);
+            // The theme dropdown is never deselected, so Selected is always a valid row index, never GTK_INVALID_LIST_POSITION.
+            owner.ApplyPreferences(editing.Clone(), openInNewWindowCheck.Active, ThemeOrder[themeDropDown.Selected], chapterPrerollSpin.GetValue(), cookies, CurrentToneMapping());
             Close();
         };
         buttonRow.Append(saveButton);
@@ -293,6 +300,21 @@ internal sealed class PreferencesDialog : Gtk.Window
     private string CurrentCookieSpec()
     {
         return CookieSource.SpecForRow((int)cookiesDropDown.Selected, cookiesCustomEntry.GetText());
+    }
+
+    private void OnToneMappingDropDownNotify(GObject.Object sender, GObject.Object.NotifySignalArgs args)
+    {
+        if (args.Pspec.GetName() != "selected")
+        {
+            return;
+        }
+        owner.PreviewToneMapping(CurrentToneMapping());
+    }
+
+    // The dropdown is never deselected, so Selected is always a valid row index, never GTK_INVALID_LIST_POSITION.
+    private ToneMapping CurrentToneMapping()
+    {
+        return ToneMappingParser.All[toneMappingDropDown.Selected];
     }
 
     private void OnCookiesDropDownNotify(GObject.Object sender, GObject.Object.NotifySignalArgs args)
