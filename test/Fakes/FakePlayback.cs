@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Vomplayer.Playback;
+using Vomplayer.UserData;
 
 namespace Vomplayer.Tests;
 
@@ -102,6 +103,7 @@ internal sealed partial class FakePlayback : ObservableObject, IPlayback
     public List<double> SetSpeedCalls { get; } = new();
     public int EnableHdrOutputCalls { get; private set; }
     public int DisableHdrOutputCalls { get; private set; }
+    public List<ToneMapping> SetToneMappingCalls { get; } = new();
     public List<double> SetFrameMultiplierCalls { get; } = new();
     public int ClearFrameMultiplierCalls { get; private set; }
 
@@ -213,6 +215,11 @@ internal sealed partial class FakePlayback : ObservableObject, IPlayback
     public void DisableHdrOutput()
     {
         DisableHdrOutputCalls++;
+    }
+
+    public void SetToneMapping(ToneMapping resolved)
+    {
+        SetToneMappingCalls.Add(resolved);
     }
 
     public void SetFrameMultiplier(double outputFps)

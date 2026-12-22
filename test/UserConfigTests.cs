@@ -248,6 +248,32 @@ public class UserConfigTests
     }
 
     [Test]
+    public void VideoHdrToneMappingDefaultsToAuto()
+    {
+        // No [video] section — pre-existing configs get the default.
+        var path = Path.Combine(tempDir!, "config.toml");
+        Directory.CreateDirectory(tempDir!);
+        File.WriteAllText(path, "[application]\ntheme = \"dark\"\n");
+
+        var cfg = UserConfig.LoadOrDefault(path);
+        Assert.That(cfg.Video.HdrToneMapping, Is.EqualTo("auto"));
+    }
+
+    [Test]
+    public void VideoHdrToneMappingRoundTrips()
+    {
+        var path = Path.Combine(tempDir!, "config.toml");
+        Directory.CreateDirectory(tempDir!);
+
+        var cfg = new UserConfig();
+        cfg.Video.HdrToneMapping = "bt.2390";
+        cfg.Save(path);
+
+        Assert.That(File.ReadAllText(path), Does.Contain("[video]").And.Contain("hdr_tone_mapping"));
+        Assert.That(UserConfig.LoadOrDefault(path).Video.HdrToneMapping, Is.EqualTo("bt.2390"));
+    }
+
+    [Test]
     public void ApplicationChapterSeekPrerollDefaultsToZero()
     {
         // Missing [application] section — pre-existing configs must default to "exactly at the cue".

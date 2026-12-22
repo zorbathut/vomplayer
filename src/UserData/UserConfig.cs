@@ -17,6 +17,7 @@ public sealed class UserConfig
     public Dictionary<string, List<string>> Hotkeys { get; set; } = new();
     public ApplicationSection Application { get; set; } = new();
     public YtDlpSection YtDlp { get; set; } = new();
+    public VideoSection Video { get; set; } = new();
 
     // Process-level behavior toggles. Today this is just the open-in-new-window switch, but the section exists as a stable home for future startup/runtime toggles (default volume, window-size memory, …) so we don't churn the schema every time one shows up.
     //
@@ -36,6 +37,14 @@ public sealed class UserConfig
     public sealed class YtDlpSection
     {
         public string CookiesFromBrowser { get; set; } = "";
+    }
+
+    // How video is rendered. Separate from [application] (process-level toggles) so rendering knobs have one home.
+    //
+    // `hdr_tone_mapping` picks who converts an HDR source for an SDR display: "compositor", one of mpv's curves ("bt.2390", "hable", "mobius", "reinhard", "clip"), or "auto" (the default, whatever ToneMappingParser.Resolve currently picks). Raw string like `theme`; ToneMappingParser parses it.
+    public sealed class VideoSection
+    {
+        public string HdrToneMapping { get; set; } = "auto";
     }
 
     // Tomlyn 2.x reuses System.Text.Json.JsonNamingPolicy for property naming. SnakeCaseLower maps PascalCase POCO members to snake_case TOML keys: ApplicationSection.OpenInNewWindow becomes [application].open_in_new_window. Dictionary keys (the [hotkeys] section) pass through untouched. SourceName feeds Tomlyn's diagnostics so a parse-error message names the file we were reading instead of leaving SourceName blank.

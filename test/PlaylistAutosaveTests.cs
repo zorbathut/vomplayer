@@ -64,7 +64,7 @@ public class PlaylistAutosaveTests
 
     private static VideoContext NewContext()
     {
-        return new VideoContext(new FakePlayback(), new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        return new VideoContext(new FakePlayback(), new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
     }
 
     [Test]
@@ -215,7 +215,7 @@ public class PlaylistAutosaveTests
         var repo = new FakeSavedPlaylists();
         var autosave = new PlaylistAutosave(repo);
         var fakePlayback = new FakePlayback();
-        using var primary = new VideoContext(fakePlayback, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        using var primary = new VideoContext(fakePlayback, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
         autosave.BindPrimary(primary);
 
         primary.Playlist.Replace(new[] { "/some/dir/Movie.mp4" });
@@ -233,8 +233,8 @@ public class PlaylistAutosaveTests
         var autosave = new PlaylistAutosave(repo);
         var primaryPb = new FakePlayback();
         var secondaryPb = new FakePlayback();
-        using var primary = new VideoContext(primaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
-        using var secondary = new VideoContext(secondaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        using var primary = new VideoContext(primaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
+        using var secondary = new VideoContext(secondaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
         autosave.BindPrimary(primary);
         autosave.BindSecondary(secondary);
 
@@ -305,8 +305,8 @@ public class PlaylistAutosaveTests
         var autosave = new PlaylistAutosave(repo);
         var primaryPb = new FakePlayback();
         var secondaryPb = new FakePlayback();
-        using var primary = new VideoContext(primaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
-        using var secondary = new VideoContext(secondaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        using var primary = new VideoContext(primaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
+        using var secondary = new VideoContext(secondaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
         autosave.BindPrimary(primary);
         autosave.BindSecondary(secondary);
 
@@ -332,7 +332,7 @@ public class PlaylistAutosaveTests
         var repo = new FakeSavedPlaylists();
         var autosave = new PlaylistAutosave(repo);
         var primaryPb = new FakePlayback();
-        using var primary = new VideoContext(primaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        using var primary = new VideoContext(primaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
         autosave.BindPrimary(primary);
 
         primary.Playlist.Replace(new[] { "/a.mp4", "/b.mp4" });
@@ -390,7 +390,7 @@ public class PlaylistAutosaveTests
         // Pins the end-to-end shutdown bug: with PiP active and both slots populated, vm.Dispose must NOT clobber the saved row's secondary slot. Reproduces the production-observed corruption where a stream_count=2 row became stream_count=1 on app close.
         var vm = NewViewModelWithAutosave(out _, out var repo);
         var secondaryPb = new FakePlayback();
-        var secondary = new VideoContext(secondaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        var secondary = new VideoContext(secondaryPb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
         vm.EnablePip(secondary);
 
         vm.Primary.Playlist.Replace(new[] { "/p.mp4" });
@@ -412,7 +412,7 @@ public class PlaylistAutosaveTests
     {
         playback = new FakePlayback();
         repo = new FakeSavedPlaylists();
-        var vm = new ViewModelMain(playback, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        var vm = new ViewModelMain(playback, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
         vm.AttachAutosave(repo);
         return vm;
     }
@@ -501,7 +501,7 @@ public class PlaylistAutosaveTests
     public void LoadFromSavedThrowsWithoutAttachAutosave()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
         Assert.Throws<InvalidOperationException>(() => vm.LoadFromSaved(Guid.NewGuid(), startPaused: true));
     }
 
@@ -529,7 +529,7 @@ public class PlaylistAutosaveTests
         // The system, not the user, opened the restored file — so recents.last_opened must NOT be touched. (The position-resume flow still works because position_seconds is independent.)
         var pb = new FakePlayback();
         var recents = new FakeRecentFiles();
-        using var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        using var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
 
         ctx.RestorePlaylist(new[] { "/restored.mp4" }, currentIndex: 0, startPaused: true);
 
@@ -542,7 +542,7 @@ public class PlaylistAutosaveTests
         // After restore, the user clicks a row → that's a deliberate open → recents IS bumped.
         var pb = new FakePlayback();
         var recents = new FakeRecentFiles();
-        using var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        using var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
 
         ctx.RestorePlaylist(new[] { "/a.mp4", "/b.mp4" }, currentIndex: 0, startPaused: true);
         ctx.PlayPlaylistItem(1);

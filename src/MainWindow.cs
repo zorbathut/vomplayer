@@ -163,7 +163,7 @@ public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
         // The download-status overlay is created here so it can be handed to UrlPromptGtk, but it's only parented into videoOverlay further down (once that exists). A standalone Gtk.Box can be built before its parent.
         downloadStatusOverlay = new DownloadStatusOverlay();
         this.urlPrompt = new UrlPromptGtk(this, downloadStatusOverlay);
-        viewModel = new ViewModelMain(playback, filePicker, recentFiles, trackPreferences, urlDownloader, urlPrompt);
+        viewModel = new ViewModelMain(playback, filePicker, recentFiles, trackPreferences, urlDownloader, urlPrompt, ToneMappingParser.Parse(userConfig.Video.HdrToneMapping, m => Console.Error.WriteLine($"[vompl] {m}")));
         viewModel.ChapterSeekPrerollSeconds = userConfig.Application.ChapterSeekPrerollSeconds;
         // AttachAutosave before InitialFiles is consumed (OnRenderContextReady) so the very first user-visible action — even one driven by the CLI args — is captured.
         viewModel.AttachAutosave(savedPlaylists);
@@ -520,7 +520,7 @@ public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
         return new Controls.VideoHostGlArea();
     }
 
-    // Wayland path: hand the IHdrSink to the per-context HDR policy so it can pre-stage the SDR image description (synchronously, before any frame renders), subscribe to output-HDR transitions, and run an initial ApplyHdrPolicy. AttachHdrSink encapsulates that sequence — see its docstring for the three pre-stage edge cases it covers. Same surface implements IVrrSink for the per-output VRR window, so attach it on the same boundary; AttachVrrSink runs an initial ApplyVrrPolicy once both sink and source FPS are known. GLArea path: WaylandSurface is null and playback stays SDR — the old main-surface HDR attach produced a blown-out UI (GTK widgets render sRGB values into a surface KWin interprets as PQ) and can't be toggled per-file without destroying the GTK surface, so HDR content is tonemapped by mpv's auto targeting.
+    // Wayland path: hand the IHdrSink to the per-context HDR policy so it can pre-stage the SDR image description (synchronously, before any frame renders), subscribe to output-HDR transitions, and run an initial ApplyHdrPolicy. AttachHdrSink encapsulates that sequence — see its docstring for the three pre-stage edge cases it covers. Same surface implements IVrrSink for the per-output VRR window, so attach it on the same boundary; AttachVrrSink runs an initial ApplyVrrPolicy once both sink and source FPS are known. GLArea path: WaylandSurface is null and playback stays SDR — the old main-surface HDR attach produced a blown-out UI (GTK widgets render sRGB values into a surface KWin interprets as PQ) and can't be toggled per-file without destroying the GTK surface, so HDR content is tonemapped by mpv's auto targeting with the user's tone-mapping curve.
     private void OnVideoRenderContextReady()
     {
         var surface = videoHost.WaylandSurface;
@@ -810,7 +810,7 @@ public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
     }
 
     // Reload the runtime keymap and application-level toggles from the dialog's edits, persist to disk, and refresh the menu accelerator labels. Called by PreferencesDialog when the user clicks Save. Failure to persist is logged but not fatal — the in-memory map is already updated and new bindings are live; the user can retry. open_in_new_window only takes effect on next launch (the toggle changes process-startup behavior), so we just record it.
-    internal void ApplyPreferences(HotkeyMap map, bool openInNewWindow, ThemeMode theme, double chapterSeekPreroll, string cookiesFromBrowser)
+    internal void ApplyPreferences(HotkeyMap map, bool openInNewWindow, ThemeMode theme, double chapterSeekPreroll, string cookiesFromBrowser, ToneMapping toneMapping)
     {
         hotkeys = map;
         userConfig.Hotkeys = map.ToTomlForm();
@@ -818,9 +818,11 @@ public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
         userConfig.Application.Theme = ThemeModeParser.ToConfigString(theme);
         userConfig.Application.ChapterSeekPrerollSeconds = chapterSeekPreroll;
         userConfig.YtDlp.CookiesFromBrowser = cookiesFromBrowser;
-        // Theme applies live, independent of whether the save below succeeds — the running app and the persisted file are separate concerns. open_in_new_window, by contrast, only changes process-startup behavior, so it just gets recorded for next launch. The preroll and the cookie source also apply live — push them onto the running VM and the shared downloader. Already-cached downloads aren't refetched, but the cache keys on the cookie spec, so the next load of the same URL under a new spec does re-run yt-dlp.
+        userConfig.Video.HdrToneMapping = ToneMappingParser.ToConfigString(toneMapping);
+        // Theme applies live, independent of whether the save below succeeds — the running app and the persisted file are separate concerns. open_in_new_window, by contrast, only changes process-startup behavior, so it just gets recorded for next launch. The preroll, the tone mapping and the cookie source also apply live — push them onto the running VM and the shared downloader. Already-cached downloads aren't refetched, but the cache keys on the cookie spec, so the next load of the same URL under a new spec does re-run yt-dlp.
         ApplyThemePreference(theme);
         viewModel.ChapterSeekPrerollSeconds = chapterSeekPreroll;
+        viewModel.ToneMapping = toneMapping;
         urlDownloader.CookiesFromBrowser = cookiesFromBrowser;
         try
         {
@@ -892,6 +894,11 @@ public sealed partial class MainWindow : Gtk.ApplicationWindow, IPipHost
     internal string GetCookiesFromBrowserPreference()
     {
         return userConfig.YtDlp.CookiesFromBrowser;
+    }
+
+    internal ToneMapping GetToneMappingPreference()
+    {
+        return viewModel.ToneMapping;
     }
 
     // Current theme preference for the dialog to seed its dropdown. The warn is discarded (not a silent swallow): this same string was already parsed-and-warned at startup, and re-warning every time Preferences opens would just be noise.

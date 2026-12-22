@@ -56,6 +56,8 @@ public sealed partial class VideoContext : ObservableObject, IDisposable
     private IVrrSink? vrrSink;
     // Latest value from playback.SourceHdrChanged. Playback fires on transitions only, not on every frame, so caching here lets ApplyHdrPolicy combine it with the current output bit on output-side changes too.
     private bool lastSourceHdr;
+    // The user's HDR tone-mapping preference; see the ToneMapping property.
+    private ToneMapping toneMapping;
     // Most recent VrrDecision from ApplyVrrPolicy. Surfaced for the diagnostic overlay; set unconditionally on every apply so the overlay reflects the active policy decision regardless of whether the underlying mpv command was a no-op.
     public VrrDecision LastVrrDecision { get; private set; } = new(1, 0, "no policy run yet");
     // The directory key (per TrackPreferences.TryGetDirectoryKey) for the most recent OpenFile target. Null when the latest file isn't a local-filesystem path (URI sources don't participate in per-directory preferences). Mutated only on OpenFile and read on Select* (save) and the FileLoaded/TracksReloaded apply path.
@@ -153,10 +155,10 @@ public sealed partial class VideoContext : ObservableObject, IDisposable
     // Owned playlist model. The view (PlaylistPanel) subscribes to Playlist.Changed and rebuilds rows wholesale; LoadPaths / PlayPlaylistItem / the auto-advance handler are the only mutators. Public so the panel can read Items / CurrentIndex on every Changed fire — Playlist itself is a plain class, no GTK dependency, fully unit-testable.
     public Playlist Playlist { get; } = new Playlist();
 
-    // Outcome of the most recent ApplyHdrPolicy. Kept as a three-state enum (rather than a bool) so the stderr log on transition into Failed can distinguish "compositor refused" from "intentional SDR" — the diagnostic overlay collapses every non-Hdr state to "SDR" and doesn't care about the internal distinction, but ApplyHdrPolicy does.
+    // Outcome of the most recent ApplyHdrPolicy. Kept as a three-state enum (rather than a bool) so "compositor refused" is distinguishable from "intentional SDR", both for the stderr log on transition into Failed and for the diagnostic overlay, which reports that mpv took over.
     public enum HdrActiveState
     {
-        // Subsurface untagged or explicitly SDR-tagged. Default pre-first-apply, or the explicit outcome when source or display is SDR.
+        // Subsurface untagged or explicitly SDR-tagged. Default pre-first-apply, or the explicit outcome when the policy chose SDR (SDR source, or mpv tone-maps for an SDR display).
         Sdr,
         // HDR tagging applied to the subsurface and mpv advanced to PQ targets.
         Hdr,
@@ -165,6 +167,28 @@ public sealed partial class VideoContext : ObservableObject, IDisposable
     }
 
     public HdrActiveState ActiveHdrState { get; private set; } = HdrActiveState.Sdr;
+
+    // Most recent HdrPolicy decision, for the diagnostic overlay. Updated on every ApplyHdrPolicy, including on the GLArea path where there's no sink to act on it.
+    public HdrDecision LastHdrDecision { get; private set; }
+
+    // The user's HDR tone-mapping preference. ViewModelMain pushes it to every context when preferences change; a change re-sends mpv's curve and re-runs the HDR policy, which may re-tag the surface live.
+    public ToneMapping ToneMapping
+    {
+        get
+        {
+            return toneMapping;
+        }
+        set
+        {
+            if (toneMapping == value)
+            {
+                return;
+            }
+            toneMapping = value;
+            playback.SetToneMapping(ToneMappingParser.Resolve(value));
+            ApplyHdrPolicy();
+        }
+    }
 
     // The currently-attached HDR sink, or null if none. Exposed so the diagnostic overlay can read CurrentOutputIsHdr without a separate VideoSurface reference.
     public IHdrSink? HdrSink
@@ -193,7 +217,7 @@ public sealed partial class VideoContext : ObservableObject, IDisposable
         }
     }
 
-    public VideoContext(IPlayback playback, IFilePicker filePicker, IRecentFiles recentFiles, ITrackPreferences trackPreferences, IUrlDownloader urlDownloader, IUrlPrompt urlPrompt)
+    public VideoContext(IPlayback playback, IFilePicker filePicker, IRecentFiles recentFiles, ITrackPreferences trackPreferences, IUrlDownloader urlDownloader, IUrlPrompt urlPrompt, ToneMapping toneMapping)
     {
         if (playback == null)
         {
@@ -231,6 +255,10 @@ public sealed partial class VideoContext : ObservableObject, IDisposable
         this.playback.SourceHdrChanged += OnSourceHdrChanged;
         // VRR trust transitions: re-run ApplyVrrPolicy on every flip. Sticky-untrusted within a file load means at most one (true→false) flip per file; the inverse (re-trust on a fresh LoadFile / new container-fps land) also fires.
         this.playback.IsSourceFpsTrustedChanged += OnIsSourceFpsTrustedChanged;
+        // The curve goes to mpv unconditionally, not from ApplyHdrPolicy: on the GLArea path there's never a sink, and mpv still tone-maps there.
+        this.toneMapping = toneMapping;
+        this.playback.SetToneMapping(ToneMappingParser.Resolve(toneMapping));
+        ApplyHdrPolicy();
     }
 
     public async Task OpenAsync()
@@ -832,15 +860,16 @@ public sealed partial class VideoContext : ObservableObject, IDisposable
         ApplyVrrPolicy();
     }
 
-    // Carries out HdrPolicy.Decide on the subsurface's wp_color_management_v1 tag and mpv's target-* options. On enable, stage the PQ/BT.2020 image description first so the very next eglSwapBuffers flushes it atomically with the first PQ-encoded mpv frame; only advance mpv to PQ targeting if the shim confirms the description is attachable (else mpv tone-maps to gamma22 — fallback for non-CM compositors). On disable, mirror in reverse order so the next SDR frame lands on an SDR-tagged surface (GAMMA22/BT.709) — see VideoSurface.SetHdr for why we tag SDR explicitly rather than leave the surface in compositor-defined territory.
+    // Carries out HdrPolicy.Decide on the subsurface's wp_color_management_v1 tag and mpv's target-* options. On enable, stage the PQ/BT.2020 image description, then advance mpv to PQ targeting only if the shim confirms the description is attachable (else mpv tone-maps to gamma22 — fallback for non-CM compositors). On disable, stage the SDR description (GAMMA22/BT.709 — see VideoSurface.SetHdr for why we tag SDR explicitly rather than leave the surface in compositor-defined territory) and drop mpv's PQ targets. The tag lands synchronously at the next eglSwapBuffers but the mpv change is posted to the dispatcher, so a frame or two rendered in between can show mismatched (PQ pixels under an SDR tag or the reverse); accepted, since transitions are user- or output-driven and brief. With no sink (GLArea path, or not attached yet) only the decision is recorded: mpv tone-maps with the curve the constructor / ToneMapping setter already sent.
     private void ApplyHdrPolicy()
     {
+        OutputImageDescription? outputDesc = hdrSink?.CurrentOutputImageDescription;
+        var decision = HdrPolicy.Decide(lastSourceHdr, hdrSink != null, outputDesc, toneMapping);
+        LastHdrDecision = decision;
         if (hdrSink == null)
         {
             return;
         }
-        OutputImageDescription? outputDesc = hdrSink.CurrentOutputImageDescription;
-        var decision = HdrPolicy.Decide(lastSourceHdr);
         HdrActiveState newState;
         if (decision.TagPq)
         {
@@ -872,13 +901,13 @@ public sealed partial class VideoContext : ObservableObject, IDisposable
             // Silent error handling is banned (CLAUDE.md). Failed = the user asked for HDR and the compositor refused; surface it unconditionally rather than gating on VOMPL_LOG_HDR. Only logged on transitions into Failed so a stuck-in-Failed state doesn't spam.
             if (newState == HdrActiveState.Failed)
             {
-                Console.Error.WriteLine("[vompl] hdr: requested but compositor refused (no wp_color_manager_v1 or description build failed) — staying SDR");
+                Console.Error.WriteLine("[vompl] hdr: PQ tag refused (no wp_color_manager_v1 or description build failed) — staying SDR; mpv tone-maps");
             }
         }
         if (LogHdr)
         {
             string outStr = outputDesc.HasValue ? (HdrClassifier.IsHdr(outputDesc.Value) ? "HDR" : "SDR") : "unknown";
-            Console.Error.WriteLine($"[vompl] hdr policy: source={(lastSourceHdr ? "HDR" : "SDR")} display={outStr} → {newState} (was {ActiveHdrState})");
+            Console.Error.WriteLine($"[vompl] hdr policy: source={(lastSourceHdr ? "HDR" : "SDR")} display={outStr} tone-mapping={ToneMappingParser.ToConfigString(toneMapping)} → {newState} ({decision.Reason}; was {ActiveHdrState})");
         }
         ActiveHdrState = newState;
     }

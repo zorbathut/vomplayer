@@ -32,6 +32,7 @@ internal sealed class PreferencesDialog : Gtk.Window
     private readonly Gtk.CheckButton openInNewWindowCheck;
     private readonly Gtk.DropDown themeDropDown;
     private readonly Gtk.SpinButton chapterPrerollSpin;
+    private readonly Gtk.DropDown toneMappingDropDown;
     private readonly Gtk.DropDown cookiesDropDown;
     private readonly Gtk.Entry cookiesCustomEntry;
     private readonly Gtk.Label cookiesErrorLabel;
@@ -99,6 +100,22 @@ internal sealed class PreferencesDialog : Gtk.Window
         chapterPrerollSpin.SetTooltipText("Start chapter jumps this many seconds before the cue (0 = exactly at the cue).");
         prerollRow.Append(chapterPrerollSpin);
         generalPage.Append(prerollRow);
+
+        // HDR tone-mapping row — applies live on Save (pushed to every video context). Rows are ToneMappingParser.All in order, so the dropdown index maps straight back to the enum.
+        var toneMappingRow = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
+        var toneMappingLabel = Gtk.Label.New("HDR on SDR displays:");
+        toneMappingLabel.SetXalign(0);
+        toneMappingRow.Append(toneMappingLabel);
+        var toneMappingLabels = new List<string>();
+        foreach (var mode in ToneMappingParser.All)
+        {
+            toneMappingLabels.Add(ToneMappingLabel(mode));
+        }
+        toneMappingDropDown = Gtk.DropDown.NewFromStrings(toneMappingLabels.ToArray());
+        toneMappingDropDown.SetSelected((uint)Array.IndexOf(ToneMappingParser.All, owner.GetToneMappingPreference()));
+        toneMappingDropDown.SetTooltipText("Who converts HDR video for an SDR monitor: the compositor, or mpv with the chosen tone-mapping curve. HDR monitors always get HDR passthrough.");
+        toneMappingRow.Append(toneMappingDropDown);
+        generalPage.Append(toneMappingRow);
 
         // Cookie-source row — yt-dlp's --cookies-from-browser. Applies live on Save (pushed onto the shared downloader), so no next-launch note. The custom entry only makes sense on the Custom row, so it's hidden otherwise.
         var cookiesRow = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
@@ -254,8 +271,8 @@ internal sealed class PreferencesDialog : Gtk.Window
                 cookiesCustomEntry.GrabFocus();
                 return;
             }
-            // Selected is always 0..2 here: the model has three rows and is never deselected, so it can't be GTK_INVALID_LIST_POSITION.
-            owner.ApplyPreferences(editing.Clone(), openInNewWindowCheck.Active, ThemeOrder[themeDropDown.Selected], chapterPrerollSpin.GetValue(), cookies);
+            // Neither dropdown is ever deselected, so Selected is always a valid row index, never GTK_INVALID_LIST_POSITION.
+            owner.ApplyPreferences(editing.Clone(), openInNewWindowCheck.Active, ThemeOrder[themeDropDown.Selected], chapterPrerollSpin.GetValue(), cookies, ToneMappingParser.All[toneMappingDropDown.Selected]);
             Close();
         };
         buttonRow.Append(saveButton);
@@ -594,6 +611,30 @@ internal sealed class PreferencesDialog : Gtk.Window
         if (display != null)
         {
             Gtk.StyleContext.AddProviderForDisplay(display, provider, (uint)Gtk.Constants.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+    }
+
+    // Display text for a tone-mapping dropdown row. Auto names what it currently resolves to, so the label can't go stale when ToneMappingParser.Resolve changes.
+    private static string ToneMappingLabel(ToneMapping mode)
+    {
+        switch (mode)
+        {
+            case ToneMapping.Auto:
+                return "Auto (" + ToneMappingLabel(ToneMappingParser.Resolve(mode)) + ")";
+            case ToneMapping.Compositor:
+                return "Compositor";
+            case ToneMapping.Bt2390:
+                return "mpv: BT.2390";
+            case ToneMapping.Hable:
+                return "mpv: Hable";
+            case ToneMapping.Mobius:
+                return "mpv: Möbius";
+            case ToneMapping.Reinhard:
+                return "mpv: Reinhard";
+            case ToneMapping.Clip:
+                return "mpv: Clip";
+            default:
+                throw new ArgumentOutOfRangeException(nameof(mode), mode, "unknown ToneMapping");
         }
     }
 }

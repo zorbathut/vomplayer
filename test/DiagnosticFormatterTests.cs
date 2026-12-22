@@ -1,4 +1,5 @@
 using Vomplayer.Controls;
+using Vomplayer.UserData;
 using Vomplayer.ViewModels;
 using Vomplayer.Wayland;
 
@@ -18,7 +19,8 @@ public class DiagnosticFormatterTests
             Hwdec: "vaapi",
             IsSourceHdr: false,
             DisplayImageDescription: SdrDesc,
-            HdrActive: false,
+            HdrDecision: new HdrDecision(HdrToneMapper.None, ToneMapping.Compositor, "SDR source"),
+            HdrState: VideoContext.HdrActiveState.Sdr,
             VrrClass: VrrClassification.Fixed,
             VrrMeasuredHzCenti: 6000,
             IsWaylandPath: true,
@@ -133,43 +135,55 @@ public class DiagnosticFormatterTests
         Assert.That(DiagnosticFormatter.FormatLines(s)[2], Is.EqualTo("display: N/A (GLArea)"));
     }
 
-    // The "active:" line reports whether the player has HDR-tagged the subsurface — the Hdr outcome of MainWindow.ApplyHdrPolicy. The label splits by display HDR-capability: HDR display = "HDR (intended)" (compositor passes PQ through to scan-out); SDR display = "HDR→SDR (compositor)" (compositor tonemaps PQ→SDR, since we deliberately delegate that to libplacebo via KWin instead of mpv's gl_video). HdrActive=false collapses to "SDR" regardless of display. The "(intended)" hedge is deliberate on the HDR-display branch: Wayland color-management has no feedback channel proving the compositor honors our request at scan-out.
-    [Test]
-    public void HdrActiveOnHdrDisplayRendersIntended()
+    // The "active:" line formats the context's HdrDecision plus whether the PQ tag attached. Relational, not exact copy: each situation reads differently, and an mpv row names the curve actually in use.
+    private static string Active(HdrToneMapper mapper, ToneMapping curve, VideoContext.HdrActiveState state, OutputImageDescription? display)
     {
-        // Classification for the active: line runs on the record — headroom-HDR counts as an HDR display just like a PQ preferred tf would.
-        var s = Baseline() with { HdrActive = true, DisplayImageDescription = HdrHeadroomDesc };
-        Assert.That(DiagnosticFormatter.FormatLines(s)[3], Is.EqualTo("active:  HDR (intended)"));
+        var s = Baseline() with { HdrDecision = new HdrDecision(mapper, curve, "test"), HdrState = state, DisplayImageDescription = display };
+        return DiagnosticFormatter.FormatLines(s)[3];
     }
 
     [Test]
-    public void HdrActiveOnSdrDisplayRendersCompositorTonemap()
+    public void ActiveRow_EachSituation_ReadsDistinctly()
     {
-        var s = Baseline() with { HdrActive = true, DisplayImageDescription = SdrDesc };
-        Assert.That(DiagnosticFormatter.FormatLines(s)[3], Is.EqualTo("active:  HDR→SDR (compositor)"));
+        var lines = new[]
+        {
+            Active(HdrToneMapper.None, ToneMapping.Compositor, VideoContext.HdrActiveState.Sdr, SdrDesc),
+            Active(HdrToneMapper.Compositor, ToneMapping.Compositor, VideoContext.HdrActiveState.Hdr, HdrHeadroomDesc),
+            Active(HdrToneMapper.Compositor, ToneMapping.Compositor, VideoContext.HdrActiveState.Hdr, SdrDesc),
+            Active(HdrToneMapper.Compositor, ToneMapping.Compositor, VideoContext.HdrActiveState.Failed, SdrDesc),
+            Active(HdrToneMapper.Mpv, ToneMapping.Hable, VideoContext.HdrActiveState.Sdr, SdrDesc),
+        };
+        Assert.That(lines, Is.Unique);
+        Assert.That(lines, Has.All.StartsWith("active:  "));
     }
 
     [Test]
-    public void HdrActiveOnUnknownDisplayRendersCompositorTonemap()
+    public void ActiveRow_CompositorOnUnknownDisplay_ReadsLikeSdrDisplay()
     {
-        // Unknown display capability: assume the conservative "the compositor will handle it" framing rather than promising HDR scan-out we can't verify. Matches the SDR-display branch.
-        var s = Baseline() with { HdrActive = true, DisplayImageDescription = null };
-        Assert.That(DiagnosticFormatter.FormatLines(s)[3], Is.EqualTo("active:  HDR→SDR (compositor)"));
+        // Unknown display capability: the conservative "the compositor will handle it" framing, rather than promising HDR scan-out we can't verify.
+        Assert.That(Active(HdrToneMapper.Compositor, ToneMapping.Compositor, VideoContext.HdrActiveState.Hdr, null), Is.EqualTo(Active(HdrToneMapper.Compositor, ToneMapping.Compositor, VideoContext.HdrActiveState.Hdr, SdrDesc)));
     }
 
     [Test]
-    public void HdrActiveFalseRendersSdr()
+    public void ActiveRow_GlareaHdrSource_ReportsMpvToneMap()
     {
-        var s = Baseline() with { HdrActive = false };
-        Assert.That(DiagnosticFormatter.FormatLines(s)[3], Is.EqualTo("active:  SDR"));
+        // No HDR sink on GLArea: mpv tone-maps with its default curve under compositor, which the row says rather than "N/A".
+        var s = Baseline() with { IsWaylandPath = false, DisplayImageDescription = null, HdrDecision = new HdrDecision(HdrToneMapper.Mpv, ToneMapping.Compositor, "no HDR sink") };
+        Assert.That(DiagnosticFormatter.FormatLines(s)[3], Does.Contain(ToneMappingParser.MpvCurveName(ToneMapping.Compositor)));
     }
 
     [Test]
-    public void HdrActiveOnGlareaRendersNA()
+    public void ActiveRow_DefaultDecision_DoesNotThrow()
     {
-        // On GLArea, HdrActive is ignored because IsWaylandPath=false short-circuits. Verify by setting it to true (which would otherwise render an HDR-flavor label).
-        var s = Baseline() with { IsWaylandPath = false, DisplayImageDescription = null, HdrActive = true };
-        Assert.That(DiagnosticFormatter.FormatLines(s)[3], Is.EqualTo("active:  N/A (GLArea)"));
+        var s = Baseline() with { HdrDecision = default };
+        Assert.That(DiagnosticFormatter.FormatLines(s)[3], Does.StartWith("active:  "));
+    }
+
+    [Test]
+    public void ActiveRow_Mpv_NamesCurve()
+    {
+        Assert.That(Active(HdrToneMapper.Mpv, ToneMapping.Hable, VideoContext.HdrActiveState.Sdr, SdrDesc), Does.Contain(ToneMappingParser.MpvCurveName(ToneMapping.Hable)));
+        Assert.That(Active(HdrToneMapper.Mpv, ToneMapping.Hable, VideoContext.HdrActiveState.Sdr, SdrDesc), Is.Not.EqualTo(Active(HdrToneMapper.Mpv, ToneMapping.Clip, VideoContext.HdrActiveState.Sdr, SdrDesc)));
     }
 
     [Test]
@@ -231,7 +245,8 @@ public class DiagnosticFormatterTests
             Hwdec: "vaapi",
             IsSourceHdr: true,
             DisplayImageDescription: HdrHeadroomDesc,
-            HdrActive: true,
+            HdrDecision: new HdrDecision(HdrToneMapper.Compositor, ToneMapping.Compositor, "HDR output: PQ passthrough"),
+            HdrState: VideoContext.HdrActiveState.Hdr,
             VrrClass: VrrClassification.Fixed,
             VrrMeasuredHzCenti: 6000,
             IsWaylandPath: true,

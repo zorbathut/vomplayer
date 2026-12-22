@@ -65,11 +65,12 @@ src/
 
   UserData/
     UserDataPaths.cs       # XDG-aware paths; VOMPL_CONFIG_DIR / VOMPL_STATE_DIR overrides for tests / portable installs
-    UserConfig.cs          # TOML, Tomlyn-backed; load-or-defaults; [hotkeys], [application], [yt_dlp]
+    UserConfig.cs          # TOML, Tomlyn-backed; load-or-defaults; [hotkeys], [application], [yt_dlp], [video]
     Hotkeys.cs             # HotkeyAction enum, Trigger discriminated record (Key | MouseClick), HotkeyMap, defaults
     StateDatabase.cs       # owns the SQLite connection + append-only Migrations[] registry walked vs PRAGMA user_version
     IRecentFiles.cs / RecentFiles.cs              # SQLite-backed; recents + per-file resume position
     ThemeMode.cs           # theme preference enum + parser (auto/light/dark)
+    ToneMapping.cs         # HDR tone-mapping preference enum + parser (auto/compositor/mpv curves)
     CookieSource.cs        # pure: yt-dlp cookies_from_browser config string <-> (none | browser | custom) + browser-name validation
     ISavedPlaylists.cs / SavedPlaylists.cs        # SQLite-backed; autosaved playlist history (single + multi-stream PiP)
     ITrackPreferences.cs / TrackPreferences.cs    # SQLite-backed; per-directory remembered video/audio/subtitle choice
@@ -108,7 +109,7 @@ src/
     FrameTimingBridge.cs            # per-surface presentation-feedback accumulator, VRR ring, stats log
     VrrClassifier.cs                # pure: residual-against-T-grid classifier
     HdrClassifier.cs                # pure: preferred image description (tf_named/luminances) → HDR y/n + justification
-    HdrPolicy.cs                    # pure: source HDR → PQ tag + who tone-maps
+    HdrPolicy.cs                    # pure: (source HDR, color-managed surface, output, tone-mapping setting) → PQ tag + who tone-maps
     VrrPolicy.cs                    # pure: (sourceFps, vrrRange, currentRefreshHz, fpsTrusted) → frame-multiplier decision
     WaylandOutputRegistry.cs        # process-global wl_output mode/HDR/VRR table (keyed by registry name)
     EdidParser.cs / EdidLookup.cs   # pure: parse Range Limits descriptor for VRR window from the sysfs EDID blob
@@ -129,16 +130,16 @@ Two runtime-selected paths, chosen once by `WaylandDetect.IsWaylandBackend` in `
 
 **Wayland subsurface path (preferred on Linux/Wayland).**
 `VideoArea` (paints nothing) reserves layout space. `VideoSurface` creates a `wl_subsurface` of the GTK main `wl_surface` via `libhdr_helper.so` and places it *below* the parent. GTK's main window is CSS-transparent (`.vompl-main-window { background: transparent; }`) so the subsurface shows through in the video region; opaque chrome widgets (`.vompl-chrome`) sit on top. This means:
-- The subsurface is always explicitly tagged via `wp_color_management_v1`: PQ/BT.2020 when the source is HDR, GAMMA22/BT.709 when SDR. Per the protocol spec, an untagged surface is "compositor implementation defined"; we observed that on KWin with an HDR output present the resulting handling blows out gamma22-encoded SDR output catastrophically on the SDR panel, so we don't leave the surface in that state. The GTK UI surface stays sRGB and renders correctly. HDR-vs-SDR tagging is driven by the source's transfer function alone, *not* the output's HDR-capability — when an HDR source lands on an SDR output, we still tag PQ and have mpv emit pass-through PQ; KWin's libplacebo-backed compositor tone-maps PQ→SDR for the SDR scan-out. This delegates HDR→SDR conversion to libplacebo (smplayer / `vo=gpu-next` quality) instead of mpv-via-libmpv's older `gl_video` curves, which clip highlights hard at the source mastering-display peak. Signals:
+- The subsurface is always explicitly tagged via `wp_color_management_v1`: PQ/BT.2020 when the source is HDR, GAMMA22/BT.709 when SDR. Per the protocol spec, an untagged surface is "compositor implementation defined"; we observed that on KWin with an HDR output present the resulting handling blows out gamma22-encoded SDR output catastrophically on the SDR panel, so we don't leave the surface in that state. The GTK UI surface stays sRGB and renders correctly. Who converts an HDR source for an SDR output is the user's `[video] hdr_tone_mapping` setting, decided by the pure `HdrPolicy` (see its header for the full table). Under `compositor` (what `auto` currently resolves to) the tag follows the source alone: an HDR source is tagged PQ with mpv emitting pass-through PQ on every output, and the compositor tone-maps for SDR scan-out, per output even when the window spans an HDR and an SDR monitor. Under one of mpv's curves, an HDR source on an output known to be SDR stays SDR-tagged and mpv's `gl_video` tone-maps with that curve (pushed to mpv unconditionally via `IPlayback.SetToneMapping`); HDR outputs and not-yet-known outputs still get PQ, and a spanning window follows the first-entered output. Signals:
   - `Playback` observes `video-params/gamma` and fires `SourceHdrChanged(bool)` per-video.
   - `VideoSurface.CurrentOutputHdrChanged` fires on output-side change — `wl_surface.enter`/`leave` mutating the active-output set, or `wp_color_management_output_v1.image_description_changed` propagating through `WaylandOutputRegistry`. Per-output HDR-capability is detected by probing the preferred image description: PQ/HLG `tf_named` (legacy compositors) OR luminance headroom, `max_lum > reference_lum` (modern KWin advertises gamma22 tf even for HDR-enabled outputs); classification lives in `HdrClassifier` on the C# side, which also reports which rule fired for the diagnostic overlay.
-  - `VideoContext.ApplyHdrPolicy` combines the two signals through `HdrPolicy.Decide` and calls `IHdrSink.SetHdr` (stages `set_image_description` / `unset_image_description` that the next `eglSwapBuffers` flushes atomically with the first new-content buffer) and `Playback.EnableHdrOutput` / `DisableHdrOutput` for mpv's `target-*` targeting. Every VideoContext has its own policy — Primary and Secondary HDR decisions are independent.
+  - `VideoContext.ApplyHdrPolicy` combines the two signals with the tone-mapping setting through `HdrPolicy.Decide` and calls `IHdrSink.SetHdr` (stages `set_image_description` / `unset_image_description` that the next `eglSwapBuffers` flushes atomically with the first new-content buffer) and `Playback.EnableHdrOutput` / `DisableHdrOutput` for mpv's `target-*` targeting. Every VideoContext has its own policy — Primary and Secondary HDR decisions are independent.
 - Controls overlaid in fullscreen (via `Gtk.Overlay` reparent) draw on top of the video with correct alpha.
 - Pointer input falls through to the parent (empty input region on the subsurface) so motion-driven auto-hide works.
 - `wp_presentation_feedback` per swap drives the `FrameTimingBridge` ring; VRR/fixed is classified against `wl_output.mode` refresh.
 
 **Gtk.GLArea fallback path (X11 / other backends).**
-`VideoView` is a `Gtk.GLArea`; mpv renders into GTK's owned FBO. HDR is not supported on this path — mpv tonemaps HDR source content down to SDR via its default `auto` targeting. Main-surface PQ tagging was tried and reverted: it produced a blown-out GTK UI (widgets render sRGB values into a surface KWin interprets as PQ) and couldn't be toggled per-file without tearing down the GTK surface. `IHdrSink`/`IVrrSink` are not attached on this path; `VideoContext` no-ops its policy methods when the sinks are null.
+`VideoView` is a `Gtk.GLArea`; mpv renders into GTK's owned FBO. HDR is not supported on this path — mpv tonemaps HDR source content down to SDR via its `auto` targeting, with the `hdr_tone_mapping` curve (mpv's own default curve under `compositor`). Main-surface PQ tagging was tried and reverted: it produced a blown-out GTK UI (widgets render sRGB values into a surface KWin interprets as PQ) and couldn't be toggled per-file without tearing down the GTK surface. `IHdrSink`/`IVrrSink` are not attached on this path; `VideoContext` no-ops its policy methods when the sinks are null.
 
 ## Playback data flow and threading
 

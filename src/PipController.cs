@@ -184,7 +184,7 @@ public sealed class PipController : IDisposable
         pb.Initialize();
 
         // Secondary VideoContext. Constructed here (not in the VM ctor) so the VM stays unaware of how Playback instances are minted on Linux/GTK.
-        var secondaryCtx = new VideoContext(pb, filePicker, recentFiles, trackPreferences, urlDownloader, urlPrompt);
+        var secondaryCtx = new VideoContext(pb, filePicker, recentFiles, trackPreferences, urlDownloader, urlPrompt, viewModel.ToneMapping);
         viewModel.EnablePip(secondaryCtx);
 
         BuildSecondaryVideo(secondaryCtx, pb);

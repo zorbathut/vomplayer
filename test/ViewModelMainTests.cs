@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Vomplayer.Playback;
+using Vomplayer.UserData;
 using Vomplayer.ViewModels;
 
 namespace Vomplayer.Tests;
@@ -12,26 +13,26 @@ public class ViewModelMainTests
     [Test]
     public void NullPlaybackThrows()
     {
-        Assert.Throws<ArgumentNullException>(() => new ViewModelMain(null!, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt()));
+        Assert.Throws<ArgumentNullException>(() => new ViewModelMain(null!, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto));
     }
 
     [Test]
     public void NullFilePickerThrows()
     {
-        Assert.Throws<ArgumentNullException>(() => new ViewModelMain(new FakePlayback(), null!, new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt()));
+        Assert.Throws<ArgumentNullException>(() => new ViewModelMain(new FakePlayback(), null!, new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto));
     }
 
     [Test]
     public void NullRecentFilesThrows()
     {
-        Assert.Throws<ArgumentNullException>(() => new ViewModelMain(new FakePlayback(), new FakeFilePicker(), null!, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt()));
+        Assert.Throws<ArgumentNullException>(() => new ViewModelMain(new FakePlayback(), new FakeFilePicker(), null!, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto));
     }
 
     [Test]
     public void PositionMirrorsPlaybackPositionSeconds()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.PositionSeconds = 12.5;
         Assert.That(vm.Position, Is.EqualTo(TimeSpan.FromSeconds(12.5)));
     }
@@ -40,7 +41,7 @@ public class ViewModelMainTests
     public void DurationMirrorsPlaybackDurationSeconds()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 60;
         Assert.That(vm.Duration, Is.EqualTo(TimeSpan.FromSeconds(60)));
     }
@@ -49,7 +50,7 @@ public class ViewModelMainTests
     public void IsPausedMirrorsPlayback()
     {
         var pb = new FakePlayback { IsPaused = true };
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.IsPaused = false;
         Assert.That(vm.IsPaused, Is.False);
     }
@@ -58,7 +59,7 @@ public class ViewModelMainTests
     public void ChaptersMirrorPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         var snap = new[] { new MediaChapter(0, "Intro", 0.0), new MediaChapter(1, "Act 1", 60.0) };
         pb.Chapters = snap;
         Assert.That(vm.Chapters, Is.EqualTo(snap));
@@ -68,7 +69,7 @@ public class ViewModelMainTests
     public void SeekValueTracksPlaybackWhenNotDragging()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 100;
         pb.PositionSeconds = 25;
         Assert.That(vm.SeekValue, Is.EqualTo(0.25));
@@ -78,7 +79,7 @@ public class ViewModelMainTests
     public void SeekToSeeksToNormalizedPositionScaledByDuration()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 100;
 
         vm.SeekTo(0.4);
@@ -90,7 +91,7 @@ public class ViewModelMainTests
     public void SeekRelativeForwardsToPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         vm.SeekRelative(-5);
         vm.SeekRelative(10);
         Assert.That(pb.SeekRelativeCalls, Is.EqualTo(new[] { -5.0, 10.0 }));
@@ -100,7 +101,7 @@ public class ViewModelMainTests
     public void StepFrameForwardsToPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         vm.StepFrameForward();
         vm.StepFrameForward();
         vm.StepFrameBack();
@@ -113,7 +114,7 @@ public class ViewModelMainTests
     {
         // Single-video chapter nav computes the target from the mirror Chapters + Position (no mpv add-chapter) and seeks there. preroll defaults to 0, so it lands on the exact cue.
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.Chapters = new[]
         {
             new MediaChapter(0, "a", 0),
@@ -131,7 +132,7 @@ public class ViewModelMainTests
     public void NextAndPreviousTrackRouteToPrimaryWithNoSelection()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         // Fake paths exercise only the middle-of-playlist branch (no filesystem touch).
         vm.LoadPaths(new[] { "/a.mp4", "/b.mp4", "/c.mp4" }, replace: true);
 
@@ -148,7 +149,7 @@ public class ViewModelMainTests
     public void SeekValueTracksPlaybackPosition()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 100;
 
         pb.PositionSeconds = 75;
@@ -161,7 +162,7 @@ public class ViewModelMainTests
     {
         // Single-video case (Secondary == null) means no selection and the PlayPause sync-broadcast path. Fires SetPaused with target = !Primary.IsPaused; not TogglePause. The behavior is observably identical to the user (still flips state) — the difference is the underlying call shape, which matters when PiP is on and two streams have drifted.
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 60;
         // Primary starts IsPaused=true (default); flip target is false.
         vm.PlayPauseCommand.Execute(null);
@@ -173,7 +174,7 @@ public class ViewModelMainTests
     public void PlayPauseCommandIsNoopBeforeFileLoad()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         vm.PlayPauseCommand.Execute(null);
         Assert.That(pb.TogglePauseCalls, Is.EqualTo(0));
         Assert.That(pb.SetPausedCalls, Is.Empty);
@@ -184,7 +185,7 @@ public class ViewModelMainTests
     {
         var pb = new FakePlayback();
         var picker = new FakeFilePicker { NextResult = "/path/to/video.mp4" };
-        var vm = new ViewModelMain(pb, picker, new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, picker, new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         await vm.OpenCommand.ExecuteAsync(null);
         Assert.That(picker.Calls, Is.EqualTo(1));
         Assert.That(pb.LastLoadedFile, Is.EqualTo("/path/to/video.mp4"));
@@ -196,7 +197,7 @@ public class ViewModelMainTests
         var pb = new FakePlayback();
         var picker = new FakeFilePicker { NextResult = "/path/to/video.mp4" };
         var recents = new FakeRecentFiles();
-        var vm = new ViewModelMain(pb, picker, recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, picker, recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         await vm.OpenCommand.ExecuteAsync(null);
         Assert.That(recents.RecordedPaths, Is.EqualTo(new[] { "/path/to/video.mp4" }));
     }
@@ -207,7 +208,7 @@ public class ViewModelMainTests
         var pb = new FakePlayback();
         var picker = new FakeFilePicker { NextResult = null };
         var recents = new FakeRecentFiles();
-        var vm = new ViewModelMain(pb, picker, recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, picker, recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         await vm.OpenCommand.ExecuteAsync(null);
         Assert.That(picker.Calls, Is.EqualTo(1));
         Assert.That(pb.LastLoadedFile, Is.Null);
@@ -220,7 +221,7 @@ public class ViewModelMainTests
     {
         var pb = new FakePlayback();
         var recents = new FakeRecentFiles();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt())
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto)
         {
             InitialFiles = new[] { "/path/to/initial.mp4" },
         };
@@ -242,7 +243,7 @@ public class ViewModelMainTests
     {
         // `vomplayer a.mp4 b.mp4` on a cold start must load both — the same invocation forwarded to a running primary already did, and the two paths must agree.
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt())
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto)
         {
             InitialFiles = new[] { "/a.mp4", "/b.mp4" },
         };
@@ -257,7 +258,7 @@ public class ViewModelMainTests
     {
         var pb = new FakePlayback();
         var recents = new FakeRecentFiles();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         vm.OnRenderContextReady();
         Assert.That(pb.LastLoadedFile, Is.Null);
         Assert.That(recents.RecordedPaths, Is.Empty);
@@ -267,7 +268,7 @@ public class ViewModelMainTests
     public void DisposeUnsubscribesFromPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.PositionSeconds = 5;
         var beforeDispose = vm.Position;
 
@@ -280,7 +281,7 @@ public class ViewModelMainTests
     public void TrackListsMirrorPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         var video = new[] { new MediaTrack(1, null, null, false, null) };
         var audio = new[] { new MediaTrack(1, null, "eng", false, null), new MediaTrack(2, null, "fre", false, null) };
         var subs = new[] { new MediaTrack(1, "English", "eng", false, null) };
@@ -296,7 +297,7 @@ public class ViewModelMainTests
     public void CurrentIdsMirrorPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.CurrentVideoId = 1;
         pb.CurrentAudioId = 2;
         pb.CurrentSubtitleId = 3;
@@ -315,7 +316,7 @@ public class ViewModelMainTests
     public void SelectMethodsRouteToPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         vm.SelectVideo(7);
         vm.SelectAudio(8);
         vm.SelectSubtitle(9);
@@ -332,7 +333,7 @@ public class ViewModelMainTests
     {
         var pb = new FakePlayback();
         var picker = new FakeFilePicker { NextAudioResult = "/path/to/track.flac" };
-        var vm = new ViewModelMain(pb, picker, new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, picker, new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         await vm.LoadAudioCommand.ExecuteAsync(null);
         Assert.That(picker.AudioCalls, Is.EqualTo(1));
         Assert.That(pb.LastLoadedAudio, Is.EqualTo("/path/to/track.flac"));
@@ -344,7 +345,7 @@ public class ViewModelMainTests
         var pb = new FakePlayback();
         var picker = new FakeFilePicker { NextAudioResult = null };
         var recents = new FakeRecentFiles();
-        var vm = new ViewModelMain(pb, picker, recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, picker, recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         await vm.LoadAudioCommand.ExecuteAsync(null);
         Assert.That(picker.AudioCalls, Is.EqualTo(1));
         Assert.That(pb.LastLoadedAudio, Is.Null);
@@ -356,7 +357,7 @@ public class ViewModelMainTests
     {
         var pb = new FakePlayback();
         var picker = new FakeFilePicker { NextSubtitleResult = "/path/to/track.srt" };
-        var vm = new ViewModelMain(pb, picker, new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, picker, new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         await vm.LoadSubtitleCommand.ExecuteAsync(null);
         Assert.That(picker.SubtitleCalls, Is.EqualTo(1));
         Assert.That(pb.LastLoadedSubtitle, Is.EqualTo("/path/to/track.srt"));
@@ -368,7 +369,7 @@ public class ViewModelMainTests
         var pb = new FakePlayback();
         var picker = new FakeFilePicker { NextSubtitleResult = null };
         var recents = new FakeRecentFiles();
-        var vm = new ViewModelMain(pb, picker, recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, picker, recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         await vm.LoadSubtitleCommand.ExecuteAsync(null);
         Assert.That(picker.SubtitleCalls, Is.EqualTo(1));
         Assert.That(pb.LastLoadedSubtitle, Is.Null);
@@ -380,7 +381,7 @@ public class ViewModelMainTests
     public void VolumeMirrorsPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.Volume = 42;
         Assert.That(vm.Volume, Is.EqualTo(42));
     }
@@ -389,7 +390,7 @@ public class ViewModelMainTests
     public void IsMutedMirrorsPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.IsMuted = true;
         Assert.That(vm.IsMuted, Is.True);
     }
@@ -398,7 +399,7 @@ public class ViewModelMainTests
     public void SetVolumeForwardsToPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         vm.SetVolume(75);
         Assert.That(pb.SetVolumeCalls, Is.EqualTo(new[] { 75.0 }));
     }
@@ -407,7 +408,7 @@ public class ViewModelMainTests
     public void AdjustVolumeForwardsToPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         vm.AdjustVolume(-5);
         vm.AdjustVolume(10);
         Assert.That(pb.AdjustVolumeCalls, Is.EqualTo(new[] { -5.0, 10.0 }));
@@ -417,7 +418,7 @@ public class ViewModelMainTests
     public void ToggleMuteForwardsToPlayback()
     {
         var pb = new FakePlayback();
-        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var vm = new ViewModelMain(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         vm.ToggleMute();
         vm.ToggleMute();
         Assert.That(pb.ToggleMuteCalls, Is.EqualTo(2));

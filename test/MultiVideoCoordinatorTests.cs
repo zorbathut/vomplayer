@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Vomplayer.Playback;
+using Vomplayer.UserData;
 using Vomplayer.ViewModels;
 
 namespace Vomplayer.Tests;
@@ -18,13 +19,13 @@ public class MultiVideoCoordinatorTests
         public Harness()
         {
             PrimaryPlayback = new FakePlayback();
-            Vm = new ViewModelMain(PrimaryPlayback, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+            Vm = new ViewModelMain(PrimaryPlayback, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
         }
 
         public VideoContext NewSecondary()
         {
             SecondaryPlayback = new FakePlayback();
-            return new VideoContext(SecondaryPlayback, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+            return new VideoContext(SecondaryPlayback, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), Vm.ToneMapping);
         }
 
         public void EnablePip()
@@ -1573,5 +1574,17 @@ public class MultiVideoCoordinatorTests
 
         var d = h.Vm.GetSyncDiagnostic();
         Assert.That(d.TargetOffsetSeconds!.Value, Is.EqualTo(0.0).Within(1e-9), "join capture must not fire against a fileless stream");
+    }
+
+    [Test]
+    public void ToneMapping_SetWithPip_ReachesBothContexts()
+    {
+        using var h = new Harness();
+        h.EnablePip();
+        h.Vm.ToneMapping = ToneMapping.Clip;
+        Assert.That(h.Vm.Primary.ToneMapping, Is.EqualTo(ToneMapping.Clip));
+        Assert.That(h.Vm.Secondary!.ToneMapping, Is.EqualTo(ToneMapping.Clip));
+        Assert.That(h.PrimaryPlayback.SetToneMappingCalls[^1], Is.EqualTo(ToneMapping.Clip));
+        Assert.That(h.SecondaryPlayback!.SetToneMappingCalls[^1], Is.EqualTo(ToneMapping.Clip));
     }
 }

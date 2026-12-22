@@ -1,4 +1,5 @@
 using System.Globalization;
+using Vomplayer.UserData;
 using Vomplayer.ViewModels;
 using Vomplayer.Wayland;
 
@@ -6,14 +7,15 @@ namespace Vomplayer.Controls;
 
 // Pure-data snapshot consumed by the diagnostic overlay. Kept intentionally flat so the formatter has no GTK/mpv dependencies and is unit-testable without a runtime. IsWaylandPath is explicit rather than derived from DisplayImageDescription==null + VrrClass==Unknown, because those combinations are also valid pre-warmup states on the Wayland path.
 //
-// DisplayImageDescription vs HdrActive: DisplayImageDescription is the raw preferred-image-description observation for the current wl_output; the display's HDR capability is classified from it via HdrClassifier (PQ/HLG tf OR luminance headroom) and the display: row shows which rule fired plus the raw values, so a compositor behavior change (like KWin 6.6 dropping the PQ preferred tf) is diagnosable at a glance. HdrActive is whether the player has tagged the subsurface PQ — driven only by source HDR (×shim succeeded), not by display HDR-capability. When source is HDR but display is SDR, HdrActive is still true: we delegate the PQ→SDR tone-map to the compositor (KWin uses libplacebo, smplayer/gpu-next quality). The "(intended)" suffix on HdrActive=true hedges honestly — the protocol has no feedback channel, so we can only claim we set the tag, not prove the compositor honors it.
+// DisplayImageDescription vs the HDR fields: DisplayImageDescription is the raw preferred-image-description observation for the current wl_output; the display's HDR capability is classified from it via HdrClassifier (PQ/HLG tf OR luminance headroom) and the display: row shows which rule fired plus the raw values, so a compositor behavior change (like KWin 6.6 dropping the PQ preferred tf) is diagnosable at a glance. HdrDecision is the context's latest HdrPolicy decision (who tone-maps, with which curve) and HdrState is whether the PQ tag it asked for actually attached; the active: row formats those rather than re-deriving the policy. The "(intended)" suffix on a PQ-tagged surface hedges honestly — the protocol has no feedback channel, so we can only claim we set the tag, not prove the compositor honors it.
 //
 // fps + vrr fields: SourceFps mirrors mpv's container-fps; EstimatedVfFps mirrors estimated-vf-fps (drives the trust monitor; surfaced for diagnostic visibility only). IsSourceFpsTrusted + FpsTrustReason describe the trust monitor's verdict for the current file. OutputVrrRange + ConnectorName describe the panel the surface is currently entered on. VrrDecision is the most recent ApplyVrrPolicy outcome.
 public readonly record struct DiagnosticSnapshot(
     string? Hwdec,
     bool IsSourceHdr,
     OutputImageDescription? DisplayImageDescription,
-    bool HdrActive,
+    HdrDecision HdrDecision,
+    VideoContext.HdrActiveState HdrState,
     VrrClassification VrrClass,
     int VrrMeasuredHzCenti,
     bool IsWaylandPath,
@@ -35,7 +37,7 @@ public static class DiagnosticFormatter
             "hwdec:   " + FormatHwdec(s.Hwdec),
             "source:  " + (s.IsSourceHdr ? "HDR (PQ/HLG)" : "SDR"),
             "display: " + FormatDisplayHdr(s.IsWaylandPath, s.DisplayImageDescription),
-            "active:  " + FormatHdrActive(s.IsWaylandPath, s.HdrActive, s.DisplayImageDescription),
+            "active:  " + FormatHdrActive(s.HdrDecision, s.HdrState, s.DisplayImageDescription),
             "VRR:     " + FormatVrr(s.IsWaylandPath, s.VrrClass, s.VrrMeasuredHzCenti),
             "fps:     " + FormatFpsLine(s),
             "vrr:     " + FormatVrrPolicyLine(s),
@@ -109,22 +111,27 @@ public static class DiagnosticFormatter
         }
     }
 
-    private static string FormatHdrActive(bool isWaylandPath, bool hdrActive, OutputImageDescription? displayDesc)
+    private static string FormatHdrActive(HdrDecision decision, VideoContext.HdrActiveState state, OutputImageDescription? displayDesc)
     {
-        if (!isWaylandPath)
+        switch (decision.Mapper)
         {
-            return "N/A (GLArea)";
+            case HdrToneMapper.None:
+                return "SDR";
+            case HdrToneMapper.Mpv:
+                return "HDR→SDR (mpv, " + ToneMappingParser.MpvCurveName(decision.Curve) + ")";
+            case HdrToneMapper.Compositor:
+                if (state == VideoContext.HdrActiveState.Failed)
+                {
+                    return "HDR→SDR (PQ tag refused; mpv, " + ToneMappingParser.MpvCurveName(decision.Curve) + ")";
+                }
+                if (displayDesc != null && HdrClassifier.IsHdr(displayDesc.Value))
+                {
+                    return "HDR (intended)";
+                }
+                return "HDR→SDR (compositor)";
+            default:
+                throw new System.ArgumentOutOfRangeException(nameof(decision), decision.Mapper, "unknown HdrToneMapper");
         }
-        if (!hdrActive)
-        {
-            return "SDR";
-        }
-        // hdrActive=true means we tagged the subsurface PQ and pinned mpv to PQ targets. Whether the user actually sees HDR scan-out depends on the display: HDR display = pass-through; SDR display = compositor tonemaps PQ→SDR (we delegate to libplacebo via KWin). The "(intended)" hedge applies in both cases — the protocol has no feedback channel proving the compositor honored the tag.
-        if (displayDesc != null && HdrClassifier.IsHdr(displayDesc.Value))
-        {
-            return "HDR (intended)";
-        }
-        return "HDR→SDR (compositor)";
     }
 
     // Short names for the wp_color_manager_v1.transfer_function values we expect to encounter; raw number fallback keeps unexpected values diagnosable rather than hidden.

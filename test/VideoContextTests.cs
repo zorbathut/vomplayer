@@ -47,7 +47,7 @@ public class VideoContextTests
     private static VideoContext NewContext(out FakePlayback playback)
     {
         playback = new FakePlayback();
-        return new VideoContext(playback, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        return new VideoContext(playback, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
     }
 
     [Test]
@@ -292,6 +292,107 @@ public class VideoContextTests
         Assert.That(sink.SetHdrCalls, Is.EqualTo(new[] { false }));
         Assert.That(pb.DisableHdrOutputCalls, Is.GreaterThanOrEqualTo(1));
         Assert.That(ctx.ActiveHdrState, Is.EqualTo(VideoContext.HdrActiveState.Sdr));
+    }
+
+    private static readonly OutputImageDescription ToneMapSdrOutput = new(HasTfNamed: false, TfNamed: 0, HasPrimariesNamed: false, PrimariesNamed: 0, HasLuminances: true, MinLum: 0, MaxLum: 200, RefLum: 200);
+    private static readonly OutputImageDescription ToneMapHdrOutput = new(HasTfNamed: false, TfNamed: 0, HasPrimariesNamed: false, PrimariesNamed: 0, HasLuminances: true, MinLum: 0, MaxLum: 1000, RefLum: 203);
+
+    [Test]
+    public void ToneMapping_Constructed_PushesResolvedCurve()
+    {
+        var pb = new FakePlayback();
+        using var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Hable);
+        Assert.That(pb.SetToneMappingCalls, Is.EqualTo(new[] { ToneMapping.Hable }));
+        Assert.That(ctx.ToneMapping, Is.EqualTo(ToneMapping.Hable));
+    }
+
+    [Test]
+    public void ToneMapping_SwitchOnSdrOutput_RetagsEachWay()
+    {
+        using var ctx = NewContext(out var pb);
+        var sink = new FakeHdrSink { NextRc = 0, CurrentOutputImageDescriptionValue = ToneMapSdrOutput };
+        ctx.AttachHdrSink(sink);
+        pb.RaiseSourceHdrChanged(true);
+        Assert.That(ctx.ActiveHdrState, Is.EqualTo(VideoContext.HdrActiveState.Hdr), "Auto resolves to the compositor: PQ");
+        sink.SetHdrCalls.Clear();
+        int disables = pb.DisableHdrOutputCalls;
+        int enables = pb.EnableHdrOutputCalls;
+
+        ctx.ToneMapping = ToneMapping.Hable;
+        Assert.That(sink.SetHdrCalls, Is.EqualTo(new[] { false }));
+        Assert.That(pb.DisableHdrOutputCalls, Is.EqualTo(disables + 1));
+        Assert.That(pb.SetToneMappingCalls[^1], Is.EqualTo(ToneMapping.Hable));
+        Assert.That(ctx.ActiveHdrState, Is.EqualTo(VideoContext.HdrActiveState.Sdr));
+        Assert.That(ctx.LastHdrDecision.Mapper, Is.EqualTo(HdrToneMapper.Mpv));
+
+        ctx.ToneMapping = ToneMapping.Compositor;
+        Assert.That(sink.SetHdrCalls, Is.EqualTo(new[] { false, true }));
+        Assert.That(pb.EnableHdrOutputCalls, Is.EqualTo(enables + 1));
+        Assert.That(pb.SetToneMappingCalls[^1], Is.EqualTo(ToneMapping.Compositor));
+        Assert.That(ctx.ActiveHdrState, Is.EqualTo(VideoContext.HdrActiveState.Hdr));
+    }
+
+    [Test]
+    public void ToneMapping_CurveWhenOutputTurnsHdr_ReturnsToPq()
+    {
+        using var ctx = NewContext(out var pb);
+        ctx.ToneMapping = ToneMapping.Bt2390;
+        var sink = new FakeHdrSink { NextRc = 0, CurrentOutputImageDescriptionValue = ToneMapSdrOutput };
+        ctx.AttachHdrSink(sink);
+        pb.RaiseSourceHdrChanged(true);
+        Assert.That(ctx.ActiveHdrState, Is.EqualTo(VideoContext.HdrActiveState.Sdr));
+
+        sink.CurrentOutputImageDescriptionValue = ToneMapHdrOutput;
+        sink.RaiseOutputHdrChanged();
+        Assert.That(ctx.ActiveHdrState, Is.EqualTo(VideoContext.HdrActiveState.Hdr));
+        Assert.That(ctx.LastHdrDecision.Mapper, Is.EqualTo(HdrToneMapper.Compositor));
+    }
+
+    [Test]
+    public void ToneMapping_CurveOnUnknownOutput_StaysPq()
+    {
+        using var ctx = NewContext(out var pb);
+        ctx.ToneMapping = ToneMapping.Hable;
+        var sink = new FakeHdrSink { NextRc = 0, CurrentOutputImageDescriptionValue = null };
+        ctx.AttachHdrSink(sink);
+        pb.RaiseSourceHdrChanged(true);
+        Assert.That(ctx.ActiveHdrState, Is.EqualTo(VideoContext.HdrActiveState.Hdr));
+        Assert.That(ctx.LastHdrDecision.Mapper, Is.EqualTo(HdrToneMapper.Compositor));
+    }
+
+    [Test]
+    public void ToneMapping_SameValue_IsNoOp()
+    {
+        using var ctx = NewContext(out var pb);
+        int sent = pb.SetToneMappingCalls.Count;
+        ctx.ToneMapping = ToneMapping.Auto;
+        Assert.That(pb.SetToneMappingCalls, Has.Count.EqualTo(sent));
+    }
+
+    [Test]
+    public void ToneMapping_CurveWithRefusingSink_FailsAndCurveStillSent()
+    {
+        // Compositor without color management: output stays unknown, so the policy tries PQ, the shim refuses, and mpv tone-maps with the chosen curve.
+        using var ctx = NewContext(out var pb);
+        ctx.ToneMapping = ToneMapping.Mobius;
+        var sink = new FakeHdrSink { NextRc = -1, CurrentOutputImageDescriptionValue = null };
+        ctx.AttachHdrSink(sink);
+        pb.RaiseSourceHdrChanged(true);
+        Assert.That(ctx.ActiveHdrState, Is.EqualTo(VideoContext.HdrActiveState.Failed));
+        Assert.That(pb.EnableHdrOutputCalls, Is.EqualTo(0));
+        Assert.That(pb.SetToneMappingCalls[^1], Is.EqualTo(ToneMapping.Mobius));
+    }
+
+    [Test]
+    public void ToneMapping_NoSink_CurveSentAndDecisionRecorded()
+    {
+        // GLArea path: no sink ever attaches, but mpv tone-maps there, so the curve must still reach it.
+        using var ctx = NewContext(out var pb);
+        ctx.ToneMapping = ToneMapping.Reinhard;
+        pb.RaiseSourceHdrChanged(true);
+        Assert.That(pb.SetToneMappingCalls[^1], Is.EqualTo(ToneMapping.Reinhard));
+        Assert.That(ctx.LastHdrDecision.Mapper, Is.EqualTo(HdrToneMapper.Mpv));
+        Assert.That(ctx.LastHdrDecision.Curve, Is.EqualTo(ToneMapping.Reinhard));
     }
 
     [Test]
@@ -645,7 +746,7 @@ public class VideoContextTests
         var prefs = new FakeTrackPreferences();
         var path = LocalPathInTemp("movie.mkv");
         var picker = new FakeFilePicker { NextResult = path };
-        var ctx = new VideoContext(pb, picker, new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, picker, new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         try
         {
             await ctx.OpenAsync();
@@ -669,7 +770,7 @@ public class VideoContextTests
     {
         var pb = new FakePlayback();
         var prefs = new FakeTrackPreferences();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         // Set tracks AFTER VM construction so the PropertyChanged → mirror flow runs and ctx.AudioTracks reflects the test's setup.
         pb.AudioTracks = new[]
         {
@@ -708,7 +809,7 @@ public class VideoContextTests
     {
         var pb = new FakePlayback();
         var prefs = new FakeTrackPreferences();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.SubtitleTracks = new[] { new MediaTrack(1, "English", "eng", false, null) };
         var path = LocalPathInTemp("show.mkv");
         try
@@ -731,7 +832,7 @@ public class VideoContextTests
         // URI sources have no useful directory key; preferences must not be saved (and the playback call must still happen so the user's pick takes effect for the current session).
         var pb = new FakePlayback();
         var prefs = new FakeTrackPreferences();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.AudioTracks = new[] { new MediaTrack(1, "Foo", "eng", false, null) };
         ctx.OpenFile("https://example.com/stream.m3u8");
 
@@ -746,7 +847,7 @@ public class VideoContextTests
     {
         var pb = new FakePlayback();
         var prefs = new FakeTrackPreferences();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.AudioTracks = new[] { new MediaTrack(1, "Foo", "eng", false, null) };
         var path = LocalPathInTemp("movie.mkv");
         try
@@ -778,7 +879,7 @@ public class VideoContextTests
 
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             // Tracks set after VM construction so the PropertyChanged → mirror path runs and ApplyTrackPreferences sees them via ctx.AudioTracks etc. In real mpv, the TracksReloaded fire that produces the populated lists happens before FileLoaded — so by the time FileLoaded fires, mirrors are populated.
             pb.AudioTracks = new[] { new MediaTrack(11, "English", "eng", false, null), new MediaTrack(12, "French", "fre", false, null) };
             pb.SubtitleTracks = new[] { new MediaTrack(21, "English", "eng", false, null) };
@@ -814,7 +915,7 @@ public class VideoContextTests
         prefs.Stored[(dir, MediaKind.Audio)] = new TrackPreference(false, null, "eng", false, null, null);
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.AudioTracks = new[] { new MediaTrack(1, null, "eng", false, null) };
             ctx.OpenFile(path);
             pb.RaiseFileLoaded();
@@ -839,7 +940,7 @@ public class VideoContextTests
         var path = LocalPathInTemp("movie.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.AudioTracks = new[] { new MediaTrack(1, null, "eng", false, null) };
             ctx.OpenFile(path);
             pb.RaiseFileLoaded();
@@ -864,7 +965,7 @@ public class VideoContextTests
         prefs.Stored[(dir, MediaKind.Audio)] = new TrackPreference(false, null, "eng", false, null, null);
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             // Initial track-list: matches audio (eng) but NOT subtitle (no track titled "Forced").
             pb.AudioTracks = new[] { new MediaTrack(11, null, "eng", false, null) };
             pb.SubtitleTracks = new[] { new MediaTrack(21, "English", "eng", false, null) };
@@ -905,7 +1006,7 @@ public class VideoContextTests
         prefs.Stored[(dir, MediaKind.Subtitle)] = new TrackPreference(false, null, "eng", false, null, null);
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.SubtitleTracks = new[] { new MediaTrack(21, null, "eng", false, null) };
             ctx.OpenFile(path);
             pb.RaiseFileLoaded();
@@ -935,7 +1036,7 @@ public class VideoContextTests
     {
         var pb = new FakePlayback();
         var prefs = new FakeTrackPreferences();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), prefs, new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.AudioTracks = new[] { new MediaTrack(1, null, "eng", false, null) };
         ctx.OpenFile("https://example.com/stream.m3u8");
         pb.RaiseFileLoaded();
@@ -955,7 +1056,7 @@ public class VideoContextTests
         recents.Positions[path] = 60;
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             ctx.OpenFile(path);
             // Apply happens on FileLoaded (which is when duration is reliably populated in the real flow), not on OpenFile itself.
@@ -979,7 +1080,7 @@ public class VideoContextTests
         recents.Positions[path] = 60;
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             // Simulate "FileLoaded fires before duration is known" — DurationSeconds defaults to 0 on FakePlayback.
             ctx.OpenFile(path);
             pb.RaiseFileLoaded();
@@ -1003,7 +1104,7 @@ public class VideoContextTests
         var path = LocalPathInTemp("movie.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             ctx.OpenFile(path);
             pb.RaiseFileLoaded();
@@ -1025,7 +1126,7 @@ public class VideoContextTests
         recents.Positions[path] = 597;
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             ctx.OpenFile(path);
             pb.RaiseFileLoaded();
@@ -1047,7 +1148,7 @@ public class VideoContextTests
         recents.Positions[path] = 0;
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             ctx.OpenFile(path);
             pb.RaiseFileLoaded();
@@ -1069,7 +1170,7 @@ public class VideoContextTests
         var pathB = LocalPathInTemp("b.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             ctx.OpenFile(pathA);
             pb.RaiseFileLoaded();
@@ -1095,7 +1196,7 @@ public class VideoContextTests
         var path = LocalPathInTemp("movie.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             pb.IsPaused = false;
             ctx.OpenFile(path);
@@ -1124,7 +1225,7 @@ public class VideoContextTests
         var path = LocalPathInTemp("movie.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             pb.IsPaused = true;
             ctx.OpenFile(path);
@@ -1147,7 +1248,7 @@ public class VideoContextTests
         var path = LocalPathInTemp("movie.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             pb.IsPaused = false;
             ctx.OpenFile(path);
@@ -1174,7 +1275,7 @@ public class VideoContextTests
         var path = LocalPathInTemp("movie.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             pb.IsPaused = true;
             ctx.OpenFile(path);
@@ -1200,7 +1301,7 @@ public class VideoContextTests
         var path = LocalPathInTemp("movie.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             ctx.OpenFile(path);
             pb.RaiseFileLoaded();
@@ -1224,7 +1325,7 @@ public class VideoContextTests
         var path = LocalPathInTemp("movie.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             pb.IsPaused = false;
             ctx.OpenFile(path);
@@ -1251,7 +1352,7 @@ public class VideoContextTests
         var path = LocalPathInTemp("movie.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             pb.IsPaused = false;
             ctx.OpenFile(path);
@@ -1280,7 +1381,7 @@ public class VideoContextTests
         var pb = new FakePlayback();
         var recents = new FakeRecentFiles();
         recents.Positions[uri] = 90;
-        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 600;
         pb.IsPaused = false;
         ctx.OpenFile(uri);
@@ -1302,7 +1403,7 @@ public class VideoContextTests
         var pb = new FakePlayback();
         var recents = new FakeRecentFiles();
         recents.Positions[uri] = 90;
-        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 600;
         pb.IsPaused = false;
         ctx.OpenFile(uri);
@@ -1325,7 +1426,7 @@ public class VideoContextTests
         var pb = new FakePlayback();
         var recents = new FakeRecentFiles();
         var dl = new FakeUrlDownloader { ClassifyResult = Vomplayer.Services.UrlLoadKind.MpvDirect };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 600;
         pb.IsPaused = false;
         ctx.OpenFile(url);
@@ -1353,7 +1454,7 @@ public class VideoContextTests
         var recents = new FakeRecentFiles();
         recents.Positions[url] = 120;
         var dl = new FakeUrlDownloader { ClassifyResult = Vomplayer.Services.UrlLoadKind.YtDlpDownload, DownloadResolver = _ => "/cache/a.mp4" };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 600;
         pb.IsPaused = false;
         ctx.OpenFile(url);
@@ -1379,7 +1480,7 @@ public class VideoContextTests
         var recents = new FakeRecentFiles();
         recents.Positions[url] = 120;
         var dl = new FakeUrlDownloader { ClassifyResult = Vomplayer.Services.UrlLoadKind.YtDlpDownload, DownloadResolver = _ => "/cache/a.mp4" };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.OpenFile(url);
         await Task.Yield();
         await Task.Delay(10);
@@ -1403,7 +1504,7 @@ public class VideoContextTests
         var local = LocalPathInTemp("b.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt(), ToneMapping.Auto);
             pb.DurationSeconds = 600;
             ctx.OpenFile(url);
             await Task.Yield();
@@ -1442,7 +1543,7 @@ public class VideoContextTests
             PendingDownload = pendingA,
         };
         var prompt = new FakeUrlPrompt { NextUrl = "https://youtube.com/playlist?list=Z" };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
         pb.DurationSeconds = 600;
 
         await ctx.OpenUrlAsync();
@@ -1469,7 +1570,7 @@ public class VideoContextTests
         var recents = new FakeRecentFiles();
         recents.Positions[url] = 30;
         var dl = new FakeUrlDownloader { ClassifyResult = Vomplayer.Services.UrlLoadKind.MpvDirect };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 0;
         pb.IsPaused = false;
         ctx.OpenFile(url);
@@ -1490,7 +1591,7 @@ public class VideoContextTests
     public void OpenFileLoadsTheTarget()
     {
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.OpenFile("/path/to/dropped.mp4");
         Assert.That(pb.LoadFileCalls, Is.EqualTo(1));
         Assert.That(pb.LastLoadedFile, Is.EqualTo("/path/to/dropped.mp4"));
@@ -1501,7 +1602,7 @@ public class VideoContextTests
     {
         var pb = new FakePlayback();
         var recents = new FakeRecentFiles();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.OpenFile("/path/to/dropped.mp4");
         Assert.That(recents.RecordedPaths, Is.EqualTo(new[] { "/path/to/dropped.mp4" }));
     }
@@ -1513,7 +1614,7 @@ public class VideoContextTests
         var pb = new FakePlayback();
         var recents = new FakeRecentFiles();
         var dl = new FakeUrlDownloader { ClassifyResult = Vomplayer.Services.UrlLoadKind.MpvDirect };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), dl, new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.OpenFile("https://example.com/stream.m3u8");
         await Task.Yield();
         await Task.Delay(10);
@@ -1528,7 +1629,7 @@ public class VideoContextTests
     public void OpenFilePublicReplacesPlaylistWithSingleItem()
     {
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.OpenFile("/path/to/a.mp4");
         Assert.That(ctx.Playlist.Items, Is.EqualTo(new[] { "/path/to/a.mp4" }));
         Assert.That(ctx.Playlist.CurrentIndex, Is.EqualTo(0));
@@ -1543,7 +1644,7 @@ public class VideoContextTests
     public void LoadPathsReplaceLoadsFirstItem()
     {
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.LoadPaths(new[] { "/a", "/b", "/c" }, replace: true);
         Assert.That(ctx.Playlist.Items, Is.EqualTo(new[] { "/a", "/b", "/c" }));
         Assert.That(ctx.Playlist.CurrentIndex, Is.EqualTo(0));
@@ -1555,7 +1656,7 @@ public class VideoContextTests
     public void LoadPathsReplaceWithEmptyDoesNothing()
     {
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.LoadPaths(new[] { "/a" }, replace: true);
         Assert.That(pb.LoadFileCalls, Is.EqualTo(1));
 
@@ -1569,7 +1670,7 @@ public class VideoContextTests
     public void LoadPathsAppendToEmptyKicksOffPlayback()
     {
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.LoadPaths(new[] { "/a", "/b" }, replace: false);
         Assert.That(ctx.Playlist.Items, Is.EqualTo(new[] { "/a", "/b" }));
         Assert.That(ctx.Playlist.CurrentIndex, Is.EqualTo(0));
@@ -1580,7 +1681,7 @@ public class VideoContextTests
     public void LoadPathsAppendToNonEmptyDoesNotChangeCurrent()
     {
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.LoadPaths(new[] { "/a", "/b" }, replace: true);
         pb.LoadFileCalls = 0;
         pb.LastLoadedFile = null;
@@ -1596,7 +1697,7 @@ public class VideoContextTests
     public void PlayPlaylistItemSwitchesCurrent()
     {
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.LoadPaths(new[] { "/a", "/b", "/c" }, replace: true);
         pb.LoadFileCalls = 0;
         pb.LastLoadedFile = null;
@@ -1614,7 +1715,7 @@ public class VideoContextTests
     {
         // The currentFileLoaded gate. A stale eof-reached=true from the prior file's tail can land in the dispatcher queue after LoadFile dispatches but before the new file's FileLoaded fires. Without the gate, the spurious rising edge would skip the just-loaded file.
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.LoadPaths(new[] { "/a", "/b" }, replace: true);
         // FileLoaded NOT raised — currentFileLoaded is still false.
         pb.DurationSeconds = 60;
@@ -1630,7 +1731,7 @@ public class VideoContextTests
     {
         // The DurationSeconds > 0 gate. Live streams may oscillate eof-reached without a meaningful "next item" semantic.
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.LoadPaths(new[] { "https://example.com/live", "/b" }, replace: true);
         pb.RaiseFileLoaded();
         // DurationSeconds remains 0 — live source.
@@ -1644,7 +1745,7 @@ public class VideoContextTests
     public void EofReachedAtLastItemDoesNotAdvance()
     {
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.LoadPaths(new[] { "/a" }, replace: true);
         pb.RaiseFileLoaded();
         pb.DurationSeconds = 60;
@@ -1662,7 +1763,7 @@ public class VideoContextTests
     {
         // No LoadPaths call yet — playlist is empty. EOF on whatever happens to be playing (shouldn't happen in practice; defense in depth).
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         pb.DurationSeconds = 60;
 
         pb.IsEofReached = true;
@@ -1676,7 +1777,7 @@ public class VideoContextTests
     {
         // Sequence: last item ends (auto-advance returns null, no load), user double-clicks an earlier row. The intervening LoadCurrentItem must reset wasEofReached so the row's eventual EOF triggers a real advance, but the row click itself must NOT auto-advance past whatever it landed on.
         var pb = new FakePlayback();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.LoadPaths(new[] { "/a", "/b", "/c" }, replace: true);
         pb.RaiseFileLoaded();
         pb.DurationSeconds = 60;
@@ -1706,7 +1807,7 @@ public class VideoContextTests
         // The next item is a URI; auto-advance shouldn't bail just because the entry isn't a local-fs path. With ClassifyResult=MpvDirect (matches a real HLS m3u8 that yt-dlp's generic extractor handles), the loaded path is the URL itself.
         var pb = new FakePlayback();
         var dl = new FakeUrlDownloader { ClassifyResult = Vomplayer.Services.UrlLoadKind.MpvDirect };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, new FakeUrlPrompt(), ToneMapping.Auto);
         ctx.LoadPaths(new[] { "/local.mkv", "https://example.com/stream.m3u8" }, replace: true);
         pb.RaiseFileLoaded();
         pb.DurationSeconds = 60;
@@ -1729,7 +1830,7 @@ public class VideoContextTests
         var pathB = LocalPathInTemp("b.mkv");
         try
         {
-            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt());
+            var ctx = new VideoContext(pb, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader(), new FakeUrlPrompt(), ToneMapping.Auto);
             ctx.LoadPaths(new[] { path, pathB }, replace: true);
             pb.RaiseFileLoaded();
             pb.DurationSeconds = 600;
@@ -1756,7 +1857,7 @@ public class VideoContextTests
         var pb = new FakePlayback();
         var dl = new FakeUrlDownloader { Available = false };
         var prompt = new FakeUrlPrompt();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         await ctx.OpenUrlAsync();
 
@@ -1771,7 +1872,7 @@ public class VideoContextTests
         var pb = new FakePlayback();
         var dl = new FakeUrlDownloader();
         var prompt = new FakeUrlPrompt { NextUrl = null };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         await ctx.OpenUrlAsync();
 
@@ -1790,7 +1891,7 @@ public class VideoContextTests
             DownloadResolver = u => "/cache/abc/video.mp4",
         };
         var prompt = new FakeUrlPrompt { NextUrl = "https://youtu.be/abc" };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         await ctx.OpenUrlAsync();
 
@@ -1809,7 +1910,7 @@ public class VideoContextTests
             DownloadResolver = u => $"/cache/{u}.mp4",
         };
         var prompt = new FakeUrlPrompt { NextUrl = "https://youtube.com/playlist?list=XYZ" };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         await ctx.OpenUrlAsync();
 
@@ -1830,7 +1931,7 @@ public class VideoContextTests
             DownloadResolver = u => $"/cache/{u}.mp4",
         };
         var prompt = new FakeUrlPrompt { NextUrl = "https://youtube.com/playlist?list=XYZ" };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         await ctx.OpenUrlAsync();
         // User clicks the second row.
@@ -1848,7 +1949,7 @@ public class VideoContextTests
         var pb = new FakePlayback();
         var dl = new FailingProbeDownloader("upstream parse failed");
         var prompt = new FakeUrlPrompt { NextUrl = "https://something" };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         await ctx.OpenUrlAsync();
 
@@ -1868,7 +1969,7 @@ public class VideoContextTests
             DownloadResolver = u => "/local/cache/X.mp4",
         };
         var prompt = new FakeUrlPrompt { NextUrl = "https://youtu.be/X" };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         await ctx.OpenUrlAsync();
         // Allow the fire-and-forget LoadUrlAsync to complete its synchronous Task.FromResult path.
@@ -1885,7 +1986,7 @@ public class VideoContextTests
         var pb = new FakePlayback();
         var dl = new FakeUrlDownloader();
         var prompt = new FakeUrlPrompt();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         ctx.OpenFile("/some/local/file.mkv");
 
@@ -1905,7 +2006,7 @@ public class VideoContextTests
             PendingDownload = pendingA,
         };
         var prompt = new FakeUrlPrompt { NextUrl = "https://youtube.com/playlist?list=Z" };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         await ctx.OpenUrlAsync();
         // Multi-entry OpenUrl no longer auto-starts; click row 0 to put A in flight.
@@ -1941,7 +2042,7 @@ public class VideoContextTests
             PendingDownload = pendingA,
         };
         var prompt = new FakeUrlPrompt { NextUrl = "https://youtube.com/playlist?list=Z" };
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         await ctx.OpenUrlAsync();
         // Multi-entry OpenUrl no longer auto-starts; click row 0 to put A in flight.
@@ -1973,7 +2074,7 @@ public class VideoContextTests
             DownloadResolver = u => $"/cache/{u}.mp4",
         };
         var prompt = new FakeUrlPrompt();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         ctx.OpenFile("https://youtu.be/from-drag-drop");
         await Task.Yield();
@@ -1993,7 +2094,7 @@ public class VideoContextTests
             DownloadResolver = u => $"/cache/{u}.mp4",
         };
         var prompt = new FakeUrlPrompt();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         ctx.RestorePlaylist(new[] { "https://youtu.be/from-recent" }, currentIndex: 0, startPaused: false);
         await Task.Yield();
@@ -2018,7 +2119,7 @@ public class VideoContextTests
         // mpv-native protocols (dvd, bd, smb, sftp, rtsp, rtmp, file, ftp) and magnet links go straight to mpv. Routing them through yt-dlp's classifier would waste a process spawn and end with "Download failed" — yt-dlp has no extractor for any of these. The URI-shape gate (ShouldProbe = http(s) only) keeps them on the mpv-direct path.
         var pb = new FakePlayback();
         var dl = new FakeUrlDownloader();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, new FakeUrlPrompt());
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, new FakeUrlPrompt(), ToneMapping.Auto);
 
         ctx.OpenFile(nonHttpUri);
         await Task.Yield();
@@ -2036,7 +2137,7 @@ public class VideoContextTests
         var pb = new FakePlayback();
         var dl = new FakeUrlDownloader { ClassifyException = new InvalidOperationException("yt-dlp not found") };
         var prompt = new FakeUrlPrompt();
-        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt);
+        var ctx = new VideoContext(pb, new FakeFilePicker(), new FakeRecentFiles(), new FakeTrackPreferences(), dl, prompt, ToneMapping.Auto);
 
         ctx.OpenFile("https://youtu.be/probe-fails");
         await Task.Yield();
@@ -2147,7 +2248,7 @@ public class VideoContextTests
         using var fx = new PortalFixture();
         var playback = new FakePlayback();
         var recents = new FakeRecentFiles();
-        using var ctx = new VideoContext(playback, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt());
+        using var ctx = new VideoContext(playback, new FakeFilePicker(), recents, new FakeTrackPreferences(), new FakeUrlDownloader { Available = false }, new FakeUrlPrompt(), ToneMapping.Auto);
         var resolutions = new List<PathResolution>();
         var problems = new List<PathProblem>();
         ctx.PortalPathResolved += resolutions.Add;

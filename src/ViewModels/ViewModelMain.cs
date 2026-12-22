@@ -232,9 +232,9 @@ public sealed partial class ViewModelMain : ObservableObject, IDisposable
         }
     }
 
-    public ViewModelMain(IPlayback playback, IFilePicker filePicker, IRecentFiles recentFiles, ITrackPreferences trackPreferences, IUrlDownloader urlDownloader, IUrlPrompt urlPrompt)
+    public ViewModelMain(IPlayback playback, IFilePicker filePicker, IRecentFiles recentFiles, ITrackPreferences trackPreferences, IUrlDownloader urlDownloader, IUrlPrompt urlPrompt, ToneMapping toneMapping)
     {
-        Primary = new VideoContext(playback, filePicker, recentFiles, trackPreferences, urlDownloader, urlPrompt);
+        Primary = new VideoContext(playback, filePicker, recentFiles, trackPreferences, urlDownloader, urlPrompt, toneMapping);
         Primary.PropertyChanged += OnContextPropertyChanged;
         Primary.PathProblemDetected += ForwardPathProblem;
         Primary.PortalPathResolved += ForwardPortalPathResolved;
@@ -658,6 +658,23 @@ public sealed partial class ViewModelMain : ObservableObject, IDisposable
 
     // Chapter-seek preroll, in seconds: chapter seeks land this many seconds before the cue (0 = exactly on the cue). Synced from UserConfig by MainWindow at startup and on each preferences save. Applied here (policy, not mpv) via the pure ChapterStep resolver in SeekToChapter and StepChapter.
     public double ChapterSeekPrerollSeconds { get; set; }
+
+    // The HDR tone-mapping preference, synced from UserConfig by MainWindow on each preferences save. Primary's copy is the one read back; setting fans out to every live context, and PipController constructs Secondary with the current value.
+    public ToneMapping ToneMapping
+    {
+        get
+        {
+            return Primary.ToneMapping;
+        }
+        set
+        {
+            Primary.ToneMapping = value;
+            if (Secondary != null)
+            {
+                Secondary.ToneMapping = value;
+            }
+        }
+    }
 
     // Chapter-marker click target: a chapter's absolute cue time. Apply the preroll (ChapterStep.LandingForCue floors it at the previous cue / 0), then route through SeekTo so the click reuses the same PiP-sync absolute-pin machinery as any other absolute seek. Normalizing by SingleTarget.Duration round-trips exactly: SeekTo denormalizes against the same context's duration (SelectedContext when isolated, Primary in sync), which is the context whose chapters the scrubber is showing.
     public void SeekToChapter(double cueSeconds)

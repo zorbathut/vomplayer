@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using Vomplayer.UserData;
 
 namespace Vomplayer.Playback;
 
@@ -103,6 +104,8 @@ public interface IPlayback : INotifyPropertyChanged, IDisposable
     void EnableHdrOutput();
     // Drop the PQ targets so mpv falls back to its auto target-* defaults (SDR tone-mapping handled by mpv's gl_video pipeline). See Playback.cs for why we don't pin gamma2.2 explicitly.
     void DisableHdrOutput();
+    // Set mpv's `tone-mapping` curve, for a mode ToneMappingParser.Resolve has already resolved. Harmless under PQ passthrough (target-peak 10000 means gl_video never tone-maps), so callers set it unconditionally.
+    void SetToneMapping(ToneMapping resolved);
 
     // Apply the VRR frame-multiplication filter so mpv emits frames at outputFps. Replaces any prior fps filter; expects to be paired with ClearFrameMultiplier on file unload / out-of-VRR-window transitions. Implemented via mpv's `vf set` command — SetProperty("vf", ...) reinitializes the entire video chain (visible flash, possible hwdec re-negotiation), the command path mutates the chain in place.
     void SetFrameMultiplier(double outputFps);

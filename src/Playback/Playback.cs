@@ -6,6 +6,7 @@ using System.IO;
 using System.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Vomplayer.Mpv;
+using Vomplayer.UserData;
 
 namespace Vomplayer.Playback;
 
@@ -355,7 +356,7 @@ public sealed partial class Playback : ObservableObject, IPlayback
         hwdecTranscript.Clear();
     }
 
-    // Called after the Wayland color-management shim attaches a PQ/BT.2020 description to the subsurface. mpv's gl_video pipeline must then emit PQ pass-through (no tone-map within mpv) so the compositor's libplacebo-backed pipeline can do PQ→SDR (or PQ→HDR pass-through, depending on output) using its own curves, which match smplayer/`vo=gpu-next` quality. If HDR is never applied (non-Linux, X11, compositor without wp-color-management-v1, or current source is SDR), we never call this and mpv keeps its `target-*=auto` defaults so gl_video can fall back to its own tone-map.
+    // Called after the Wayland color-management shim attaches a PQ/BT.2020 description to the subsurface. mpv's gl_video pipeline must then emit PQ pass-through (no tone-map within mpv) so the compositor can do PQ→SDR (or PQ→HDR pass-through, depending on output) with its own tone-mapper. If PQ is never applied (non-Linux, X11, compositor without wp-color-management-v1, SDR source, or an mpv curve chosen for an SDR output — see HdrPolicy), we never call this and mpv keeps its `target-*=auto` defaults so gl_video tone-maps with the SetToneMapping curve.
     //
     // target-peak is set to 10000 (full PQ range) rather than the file's mastering peak: gl_video tone-maps when src.max_luma > dst.max_luma, so any pin lower than the source's mastering peak (1000 for typical HDR10, up to 4000 for UHD Blu-ray, 10000 for HDR10+) would cascade gl_video's curve INTO our PQ output before the compositor's curve runs again, defeating the point of delegation. 10000 is the largest PQ-encodeable peak, so any source mastering ≤ 10000 nits passes through untouched.
     //
@@ -378,6 +379,16 @@ public sealed partial class Playback : ObservableObject, IPlayback
             h.SetProperty("target-prim", "auto");
             h.SetProperty("target-trc", "auto");
             h.SetProperty("target-peak", "auto");
+        });
+    }
+
+    // Same dispatcher.Post deadlock avoidance as EnableHdrOutput: tone-mapping is a render option the render context has to acknowledge.
+    public void SetToneMapping(ToneMapping resolved)
+    {
+        var curve = ToneMappingParser.MpvCurveName(resolved);
+        dispatcher.Post(h =>
+        {
+            h.SetProperty("tone-mapping", curve);
         });
     }
 
