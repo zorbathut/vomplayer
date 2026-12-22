@@ -832,7 +832,7 @@ public sealed partial class VideoContext : ObservableObject, IDisposable
         ApplyVrrPolicy();
     }
 
-    // Single point of decision for the HDR-viewport question. Drives the wp_color_management_v1 tag on the subsurface and mpv's target-* options. Policy: PQ tag iff source is HDR (regardless of display HDR-capability). Rationale: mpv-via-libmpv is forced to use the older gl_video pipeline whose tone-map curve clips highlights hard at the source mastering-display peak (1000 nits → all-white SDR for typical files); KWin 6.x runs HDR-aware compositing with libplacebo, which has nicer curves. By tagging PQ and having mpv emit pass-through PQ, we hand HDR→SDR conversion to the compositor and inherit its tone-map. Display HDR-capability is no longer load-bearing for the policy — it's still tracked for the diagnostic overlay's `display=` row, but doesn't gate the tag. Window-spanning a PQ-tagged subsurface across HDR + SDR outputs is now correct by construction: the compositor pass-throughs on the HDR side and tonemaps on the SDR side per-output. On enable, stage the PQ/BT.2020 image description first so the very next eglSwapBuffers flushes it atomically with the first PQ-encoded mpv frame; only advance mpv to PQ targeting if the shim confirms the description is attachable (else mpv tone-maps to gamma22 — fallback for non-CM compositors). On disable, mirror in reverse order so the next SDR frame lands on an SDR-tagged surface (GAMMA22/BT.709) — see VideoSurface.SetHdr for why we tag SDR explicitly rather than leave the surface in compositor-defined territory.
+    // Carries out HdrPolicy.Decide on the subsurface's wp_color_management_v1 tag and mpv's target-* options. On enable, stage the PQ/BT.2020 image description first so the very next eglSwapBuffers flushes it atomically with the first PQ-encoded mpv frame; only advance mpv to PQ targeting if the shim confirms the description is attachable (else mpv tone-maps to gamma22 — fallback for non-CM compositors). On disable, mirror in reverse order so the next SDR frame lands on an SDR-tagged surface (GAMMA22/BT.709) — see VideoSurface.SetHdr for why we tag SDR explicitly rather than leave the surface in compositor-defined territory.
     private void ApplyHdrPolicy()
     {
         if (hdrSink == null)
@@ -840,9 +840,9 @@ public sealed partial class VideoContext : ObservableObject, IDisposable
             return;
         }
         OutputImageDescription? outputDesc = hdrSink.CurrentOutputImageDescription;
-        bool wantHdr = lastSourceHdr;
+        var decision = HdrPolicy.Decide(lastSourceHdr);
         HdrActiveState newState;
-        if (wantHdr)
+        if (decision.TagPq)
         {
             bool applied = hdrSink.SetHdr(true) == 0;
             if (applied)
